@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  packages: read
 
 jobs:
   check:
@@ -22,12 +21,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          # The printer library is published on GitHub Packages.
-          registry-url: https://npm.pkg.github.com
-          scope: '@lucaoliano'
       - run: npm ci
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test

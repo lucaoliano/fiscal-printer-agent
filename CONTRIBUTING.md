@@ -6,16 +6,6 @@ Thanks for helping. Read [AGENTS.md](AGENTS.md) first: it lists the rules (API c
 
 Requirements: Node.js 24 (see `.nvmrc`; the printer library needs >= 22.13) and npm.
 
-The printer library `@lucaoliano/custom-fiscal-printer` is published on GitHub Packages, which requires authentication even
-to read public packages. Create a GitHub personal access token (classic) with the `read:packages` scope and add it to your
-**user** `~/.npmrc` (never to the repository):
-
-```
-//npm.pkg.github.com/:_authToken=YOUR_TOKEN
-```
-
-The repository `.npmrc` already maps the `@lucaoliano` scope to `https://npm.pkg.github.com`.
-
 ```sh
 npm install
 npm start            # run the tray agent in development (F12 opens developer tools)
