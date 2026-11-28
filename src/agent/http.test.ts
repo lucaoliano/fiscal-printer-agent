@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Agent } from './agent';
 import { DriverError } from './driver';
 import { startHttpServer, type AgentHttpServer } from './http';
@@ -181,7 +181,8 @@ describe('POST /receipt', () => {
     let release!: () => void;
     driver.gate = new Promise<void>((r) => (release = r));
     const a = call('/receipt', { body: receipt, key: 'vendita-1003' });
-    await new Promise((r) => setTimeout(r, 30));
+    // Si aspetta che la prima stampa sia davvero in corso (journal scritto su disco), non un tempo fisso.
+    await vi.waitFor(() => expect(agent.activity().commandInFlight).toBe(true));
     const b = await call('/receipt', { body: receipt, key: 'vendita-1003' });
     expect(b.status).toBe(409);
     expect(b.json.code).toBe('OPERATION_IN_PROGRESS');
@@ -463,7 +464,7 @@ describe('altre operazioni', () => {
     let release!: () => void;
     driver.gate = new Promise<void>((r) => (release = r));
     const printing = call('/receipt', { body: receipt, key: 'vendita-3003' });
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => expect(agent.activity().commandInFlight).toBe(true));
     expect((await call('/status')).json.state).toBe('busy');
     release();
     await printing;

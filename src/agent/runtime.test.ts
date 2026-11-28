@@ -1,6 +1,6 @@
 import net from 'node:net';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfigError } from './driver';
 import { DriverRegistry } from './registry';
 import { AgentRuntime } from './runtime';
@@ -229,13 +229,17 @@ describe('impostazioni danneggiate', () => {
           idempotencyKey: 'vendita-7001',
         }),
     );
-    await new Promise((r) => setTimeout(r, 10));
-    expect(runtime.agent.activity()).toMatchObject({
-      commandInFlight: true,
-      runningOperations: 1,
-    });
+    // Gestita subito: se un'asserzione fallisce, la chiusura del test non lascia una promise rifiutata senza gestore.
+    const settled = printing.catch(() => undefined);
+    // Niente attese a tempo: prima del comando c'è la scrittura del journal su disco, lenta su Windows.
+    await vi.waitFor(() =>
+      expect(runtime.agent.activity()).toMatchObject({
+        commandInFlight: true,
+        runningOperations: 1,
+      }),
+    );
     open();
-    await printing.catch(() => undefined);
+    await settled;
     expect(runtime.agent.activity().commandInFlight).toBe(false);
   });
 });
