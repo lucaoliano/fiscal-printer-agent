@@ -89,7 +89,7 @@ Le build installate cercano aggiornamenti poco dopo l'avvio e poi ogni 6 ore, tr
 [update.electronjs.org](https://update.electronjs.org) (release di GitHub), e scaricano in background. Windows è supportato;
 macOS solo per build firmate e notarizzate con `FISCAL_AGENT_MACOS_SIGNED=1`. Gli aggiornamenti sono spenti nelle build di
 sviluppo e con `FISCAL_AGENT_DISABLE_UPDATES=1`. Poiché l'agent comanda un registratore fiscale, **non si riavvia mai da solo**:
-quando un aggiornamento è scaricato la tray mostra «Aggiornamento pronto: si installa alla chiusura» e «Riavvia e aggiorna»,
+quando un aggiornamento è scaricato la tray mostra «Aggiornamento pronto: si installa al prossimo avvio» e «Riavvia e aggiorna»,
 che rifiuta finché un comando è in corso o finché c'è un'operazione in sospeso o con esito ignoto. Altrimenti l'aggiornamento
 si applica al successivo avvio dell'agent. Un controllo fallito (rete assente, release non ancora pubblicata) è solo una riga
 in `agent.log`.

@@ -88,7 +88,7 @@ Installed builds check for updates a short time after start and every 6 hours, t
 [update.electronjs.org](https://update.electronjs.org) (GitHub Releases), and download in the background. Windows is
 supported; macOS only for signed and notarized builds with `FISCAL_AGENT_MACOS_SIGNED=1`. Updates are off in development
 builds and with `FISCAL_AGENT_DISABLE_UPDATES=1`. Because the agent drives a fiscal printer, it **never restarts by itself**:
-when an update is downloaded the tray shows «Aggiornamento pronto: si installa alla chiusura» and «Riavvia e aggiorna», which
+when an update is downloaded the tray shows «Aggiornamento pronto: si installa al prossimo avvio» and «Riavvia e aggiorna», which
 refuses while a command is running or while any operation is pending or has an unknown outcome. Otherwise the update is applied
 the next time the agent starts. A failed check (offline, release not published yet) is only a line in `agent.log`.
 
