@@ -224,7 +224,7 @@ function refreshTray(): void {
 
   const updateReady = updater?.status === 'ready';
   if (updateReady)
-    lines.push('Aggiornamento pronto: si installa alla chiusura');
+    lines.push('Aggiornamento pronto: si installa al prossimo avvio');
 
   tray.setToolTip(['Agent stampante fiscale', ...lines].join('\n'));
   tray.setContextMenu(
