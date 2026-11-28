@@ -1,0 +1,103 @@
+# fiscal-printer-agent
+
+[Italiano](README.it.md)
+
+A small tray agent (Electron) that exposes a **local REST API on `127.0.0.1`**. A web app running in the browser calls it to
+print fiscal receipts, refunds, voids and Z/X reports on **Italian RT fiscal printers** (registratori telematici). The first
+supported family is **Custom RT** (Q3X-F, Kube II-F, Big Plus) through
+[`@lucaoliano/custom-fiscal-printer`](https://github.com/lucaoliano/custom-fiscal-printer). The agent runs on the computer
+at the till, talks to the printer over Ethernet or serial/USB, and keeps an append-only journal so a receipt is never
+printed twice.
+
+> **Status: pre-1.0.** Not yet validated on real hardware. The «Custom DLL» protocol is experimental. Expect breaking changes
+> between minor versions until 1.0.
+
+## Disclaimer
+
+This is an unofficial, independent project, **not affiliated with, endorsed by or supported by Custom S.p.A.** or any
+printer manufacturer. It is provided "as is", without warranty of any kind (see [LICENSE](LICENSE)). The certified fiscal
+device is the RT printer; this software only sends it commands. Whether and how you may use it in your business, and what
+your obligations are (fiscal, tax, privacy), are questions to ask your own consultant: do not take anything here as
+legal or tax advice.
+
+## Install
+
+Download the latest release from the [Releases page](https://github.com/lucaoliano/fiscal-printer-agent/releases):
+
+- **Windows**: run `Setup.exe` (Squirrel installer). The agent starts at every login and lives in the system tray.
+- **macOS**: unzip and move the app to Applications (development/testing use; the build may be unsigned, in which case macOS
+  will ask you to confirm the first launch).
+
+Build from source: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Configuration
+
+Click the tray icon (or «Impostazioni…» in its menu) to open the settings window (Italian UI). It is opened automatically the
+first time, or when something needs attention.
+
+| Setting         | Notes                                                                                                                                                                                                                |
+| :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Printer model   | Currently «Custom RT».                                                                                                                                                                                               |
+| Connection      | Ethernet (IP address and port, default 9100) or serial/USB (port and baud rate).                                                                                                                                     |
+| **Protocollo**  | `Custom` or `Custom DLL`. It must be the same value programmed in the printer, menu (910) PARAMETRI COMUNICAZ. → PROTOCOLLO. Custom DLL is experimental.                                                             |
+| Payment ids     | Optional: payment form numbers (1-10) programmed in the printer for «card» and «other».                                                                                                                              |
+| Agent port      | Default `47821`, range 1024-65535.                                                                                                                                                                                   |
+| Allowed origins | Web app addresses allowed to call the agent from a browser, one per line, e.g. `https://app.example.com` (https only; http only for `localhost`). Empty by default: no browser can call the agent until you add one. |
+| Access token    | Random secret that the web app sends as `Authorization: Bearer <token>`. Regenerating it invalidates the old one immediately.                                                                                        |
+
+Use «Verifica collegamento» to test the printer. Settings are stored in `settings.json` in the data folder (readable only by
+your user).
+
+### Environment variables
+
+| Variable                         | Effect                                                                                                    |
+| :------------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| `FISCAL_AGENT_DATA_DIR`          | Folder for `settings.json`, `journal.jsonl` and `agent.log`. Default: the application's user-data folder. |
+| `FISCAL_AGENT_DISABLE_UPDATES=1` | Turns automatic updates off.                                                                              |
+| `FISCAL_AGENT_MACOS_SIGNED=1`    | Allows automatic updates on macOS. Set it only for builds that are signed and notarized.                  |
+
+## Local API
+
+Summary: `GET /api/v1/health | info | status`, `POST /api/v1/receipt | refund | void | z-report | x-report`,
+`GET /api/v1/operations/{key}`, `POST /api/v1/operations/{key}/resolve`. Full reference: [docs/api.md](docs/api.md).
+
+```sh
+curl -X POST http://127.0.0.1:47821/api/v1/receipt \
+  -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: sale-0001" -H "Content-Type: application/json" \
+  -d '{"lines":[{"description":"Item","quantity":1,"unitPriceCents":1000,"vatRatePercent":22}],
+       "payments":[{"method":"cash","amountCents":1000}]}'
+```
+
+## Security model
+
+- **Loopback only**: the server binds to `127.0.0.1`, not to the shop network.
+- **Token**: every endpoint except `health` requires the bearer token (constant-time comparison).
+- **Allowed origins and Host check**: browsers are accepted only from configured origins, and only with a loopback `Host`
+  header (DNS rebinding protection). Private Network Access preflights are answered.
+- **Idempotency-Key**: each operation carries a key. The same key never prints twice: repeats return the stored result. If
+  the outcome is unknown (timeout, crash), the key is blocked until someone checks what the printer issued and calls
+  `resolve`.
+- **No customer data in logs**; the journal keeps keys, kinds, statuses and result numbers only.
+- The settings window is a sandboxed page with a minimal IPC; developer tools and reload are disabled in installed builds.
+
+Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
+
+## Updates
+
+Installed builds check for updates a short time after start and every 6 hours, through
+[update.electronjs.org](https://update.electronjs.org) (GitHub Releases), and download in the background. Windows is
+supported; macOS only for signed and notarized builds with `FISCAL_AGENT_MACOS_SIGNED=1`. Updates are off in development
+builds and with `FISCAL_AGENT_DISABLE_UPDATES=1`. Because the agent drives a fiscal printer, it **never restarts by itself**:
+when an update is downloaded the tray shows «Aggiornamento pronto: si installa alla chiusura» and «Riavvia e aggiorna», which
+refuses while a command is running or while any operation is pending or has an unknown outcome. Otherwise the update is applied
+the next time the agent starts. A failed check (offline, release not published yet) is only a line in `agent.log`.
+
+## Code signing (maintainers)
+
+Release builds are signed only if the secrets exist in the GitHub repository; otherwise they are built unsigned. See
+[CONTRIBUTING.md](CONTRIBUTING.md#releasing-maintainer). Whether you need signed binaries for your deployment is a question
+for your IT consultant.
+
+## License
+
+[MIT](LICENSE) © 2026 Luca Oliano

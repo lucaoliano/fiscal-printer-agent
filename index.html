@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://localhost:*"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent stampante fiscale</title>
+  </head>
+  <body>
+    <main>
+      <h1>Agent stampante fiscale</h1>
+      <p class="muted">
+        Collega il gestionale al registratore telematico di questo computer.
+      </p>
+
+      <section id="alerts" aria-live="polite"></section>
+
+      <form id="form" novalidate>
+        <fieldset>
+          <legend>Stampante</legend>
+          <label>
+            Modello
+            <select id="driver"></select>
+          </label>
+          <div id="driver-fields"></div>
+          <div class="row">
+            <button type="button" id="check">Verifica collegamento</button>
+            <span id="check-result" role="status"></span>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Collegamento con il gestionale</legend>
+          <label>
+            Porta dell'agent
+            <input
+              id="port"
+              type="number"
+              min="1024"
+              max="65535"
+              inputmode="numeric"
+            />
+          </label>
+          <label>
+            Indirizzi del gestionale autorizzati (uno per riga)
+            <textarea
+              id="origins"
+              rows="3"
+              spellcheck="false"
+              placeholder="https://gestionale.example"
+            ></textarea>
+          </label>
+          <label>
+            Token di accesso
+            <span class="row">
+              <input id="token" type="text" readonly spellcheck="false" />
+              <button type="button" id="copy">Copia</button>
+              <button type="button" id="regenerate">Rigenera</button>
+            </span>
+          </label>
+          <p class="muted small">
+            Il gestionale deve inviare il token in ogni richiesta.
+            Rigenerandolo, quello vecchio smette di funzionare subito.
+          </p>
+        </fieldset>
+
+        <div class="row">
+          <button type="submit" class="primary">Salva</button>
+          <span id="message" role="status"></span>
+        </div>
+      </form>
+    </main>
+    <script type="module" src="/src/renderer.ts"></script>
+  </body>
+</html>

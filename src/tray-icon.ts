@@ -1,0 +1,3 @@
+// Icona della tray (32x32, nera con trasparenza: su macOS diventa «template» e segue il tema).
+export const TRAY_ICON_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAA5ElEQVR42u2XwQ3DIAxFM0e2SGeoMkJOHaDLMEcmyAbswLlHNugByfXhHypEKZAQW1UtvUuwjQPGmGH4S51cGcNYxjMBeHwz0Dlc7oxjqBAHm91ywZ9RIxY+mmTB8tJOAnxVT04Hs9Qse+gQQCjdDtth8vec+Jrt1Jns6XAnBOByRYZOIlmsTIHhxtyYMWE/Ymwr8GNqku/BzA11ZIZtcTL6hOKamSDW/SRrQtenFOOz/2SmAwKY4CuuCfoCEN8C8SQUP4bihUi8FKu4jMSvYxUNiXhLpqIpVdGWq3iYqHma/a68AOfUBu/NqRIPAAAAAElFTkSuQmCC';

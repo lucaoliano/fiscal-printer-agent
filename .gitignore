@@ -1,0 +1,20 @@
+node_modules/
+out/
+dist/
+.vite/
+coverage/
+*.log
+*.tsbuildinfo
+*.tgz
+.DS_Store
+
+# secrets and local data: never commit
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pem
+settings.json
+journal.jsonl
+data/

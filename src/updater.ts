@@ -1,0 +1,217 @@
+import type { AgentActivity, AgentLogger } from './agent/agent';
+
+/** Intervallo tra due controlli degli aggiornamenti. */
+export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** Attesa prima del primo controllo, per non appesantire l'avvio. */
+export const FIRST_CHECK_DELAY_MS = 30 * 1000;
+
+/**
+ * Un aggiornamento riavvia l'agent: è sicuro solo se il registratore è fermo e il journal non ha nulla in sospeso.
+ * Funzione pura, usata sia dal pulsante «Riavvia e aggiorna» sia dai test.
+ */
+export function canInstallNow(activity: AgentActivity): boolean {
+  return (
+    !activity.commandInFlight &&
+    activity.runningOperations === 0 &&
+    activity.unknownOperations === 0
+  );
+}
+
+/** Motivo, in italiano, per cui adesso non si può riavviare; `null` se si può. */
+export function installBlockedReason(activity: AgentActivity): string | null {
+  if (canInstallNow(activity)) return null;
+  if (activity.commandInFlight || activity.runningOperations > 0)
+    return "Il registratore sta lavorando: riprova tra poco, oppure chiudi l'agent quando hai finito.";
+  return 'Ci sono operazioni con esito ignoto: riconciliale dal gestionale, poi riprova. Intanto l’aggiornamento si installa al prossimo avvio.';
+}
+
+export interface UpdateSupportInput {
+  platform: NodeJS.Platform;
+  isPackaged: boolean;
+  env: NodeJS.ProcessEnv;
+  argv: readonly string[];
+}
+
+export interface UpdateSupport {
+  enabled: boolean;
+  /** Perché è disattivato (per il log). */
+  reason?: string;
+}
+
+/**
+ * Quando gli aggiornamenti automatici sono attivi:
+ * solo nell'app installata, su Windows; su macOS solo se la build è firmata e notarizzata
+ * (`FISCAL_AGENT_MACOS_SIGNED=1`); mai se `FISCAL_AGENT_DISABLE_UPDATES=1`; mai al primo avvio di Squirrel.
+ */
+export function updateSupport(input: UpdateSupportInput): UpdateSupport {
+  const { platform, isPackaged, env, argv } = input;
+  if (env.FISCAL_AGENT_DISABLE_UPDATES === '1')
+    return {
+      enabled: false,
+      reason: 'disattivati con FISCAL_AGENT_DISABLE_UPDATES',
+    };
+  if (!isPackaged)
+    return { enabled: false, reason: 'app non installata (sviluppo)' };
+  if (argv.some((a) => a.startsWith('--squirrel-firstrun')))
+    return { enabled: false, reason: 'primo avvio dopo l’installazione' };
+  if (platform === 'win32') return { enabled: true };
+  if (platform === 'darwin') {
+    return env.FISCAL_AGENT_MACOS_SIGNED === '1'
+      ? { enabled: true }
+      : {
+          enabled: false,
+          reason:
+            'macOS: serve una build firmata e notarizzata (FISCAL_AGENT_MACOS_SIGNED=1)',
+        };
+  }
+  return { enabled: false, reason: `piattaforma non supportata: ${platform}` };
+}
+
+/** Indirizzo del servizio update.electronjs.org (funziona solo con repository pubblico e release pubblicate). */
+export function feedUrl(
+  platform: NodeJS.Platform,
+  arch: string,
+  version: string,
+): string {
+  return `https://update.electronjs.org/lucaoliano/fiscal-printer-agent/${platform}-${arch}/${version}`;
+}
+
+/** La parte di `electron.autoUpdater` che serve: permette di provare il collegamento con un finto. */
+export interface AutoUpdaterLike {
+  setFeedURL(options: { url: string }): void;
+  checkForUpdates(): void;
+  quitAndInstall(): void;
+  on(event: string, listener: (...args: never[]) => void): unknown;
+}
+
+export type UpdateStatus = 'idle' | 'checking' | 'downloading' | 'ready';
+
+export interface UpdaterOptions {
+  autoUpdater: AutoUpdaterLike;
+  logger: AgentLogger;
+  support: UpdateSupport;
+  platform: NodeJS.Platform;
+  arch: string;
+  version: string;
+  getActivity: () => AgentActivity;
+  /** Chiamata a ogni cambio di stato (per ridisegnare il menu della tray). */
+  onChange?: (status: UpdateStatus) => void;
+}
+
+export interface Updater {
+  readonly status: UpdateStatus;
+  /** Riavvia e installa se l'agent è fermo; altrimenti rifiuta con un messaggio per l'utente. */
+  installNow(): { ok: true } | { ok: false; message: string };
+  stop(): void;
+}
+
+/**
+ * Collega l'auto-updater di Electron (Squirrel.Windows + update.electronjs.org).
+ * Non lancia mai: un errore (repository ancora privato, rete assente) finisce nel log come avviso.
+ * L'installazione parte solo su richiesta esplicita e solo se `canInstallNow`; altrimenti l'aggiornamento scaricato
+ * viene applicato da Squirrel al prossimo avvio.
+ */
+export function startUpdater(options: UpdaterOptions): Updater {
+  const { autoUpdater, logger, support } = options;
+  let status: UpdateStatus = 'idle';
+  let firstCheck: ReturnType<typeof setTimeout> | undefined;
+  let periodic: ReturnType<typeof setInterval> | undefined;
+  let lastError = '';
+
+  const setStatus = (next: UpdateStatus) => {
+    status = next;
+    options.onChange?.(next);
+  };
+
+  const updater: Updater = {
+    get status() {
+      return status;
+    },
+    installNow() {
+      if (status !== 'ready')
+        return { ok: false, message: 'Nessun aggiornamento pronto.' };
+      const blocked = installBlockedReason(options.getActivity());
+      if (blocked !== null) {
+        logger.info('Riavvio per aggiornamento rimandato: agent occupato');
+        return { ok: false, message: blocked };
+      }
+      logger.info('Riavvio per installare l’aggiornamento');
+      try {
+        autoUpdater.quitAndInstall();
+      } catch (e) {
+        logger.warn('Installazione dell’aggiornamento non riuscita', {
+          error: String(e),
+        });
+        return {
+          ok: false,
+          message:
+            'Non riesco a riavviare per aggiornare: l’aggiornamento si installerà al prossimo avvio.',
+        };
+      }
+      return { ok: true };
+    },
+    stop() {
+      clearTimeout(firstCheck);
+      clearInterval(periodic);
+    },
+  };
+
+  if (!support.enabled) {
+    logger.info('Aggiornamenti automatici non attivi', {
+      reason: support.reason ?? '',
+    });
+    return updater;
+  }
+
+  autoUpdater.on('error', (e: unknown) => {
+    // Normale finché il repository è privato o senza rete: avviso nel log, mai all'utente.
+    const message = e instanceof Error ? e.message : String(e);
+    if (message !== lastError)
+      logger.warn('Controllo aggiornamenti non riuscito', { error: message });
+    lastError = message;
+    if (status !== 'ready') setStatus('idle');
+  });
+  autoUpdater.on('checking-for-update', () => {
+    if (status === 'idle') setStatus('checking');
+  });
+  autoUpdater.on('update-available', () => {
+    lastError = '';
+    logger.info('Aggiornamento disponibile: download in corso');
+    setStatus('downloading');
+  });
+  autoUpdater.on('update-not-available', () => {
+    lastError = '';
+    if (status !== 'ready') setStatus('idle');
+  });
+  autoUpdater.on('update-downloaded', () => {
+    lastError = '';
+    logger.info('Aggiornamento scaricato');
+    setStatus('ready');
+  });
+
+  try {
+    autoUpdater.setFeedURL({
+      url: feedUrl(options.platform, options.arch, options.version),
+    });
+  } catch (e) {
+    logger.warn('Aggiornamenti non configurabili', { error: String(e) });
+    return updater;
+  }
+
+  const check = () => {
+    // Con un aggiornamento già scaricato o in download non serve ricontrollare.
+    if (status === 'ready' || status === 'downloading') return;
+    try {
+      autoUpdater.checkForUpdates();
+    } catch (e) {
+      logger.warn('Controllo aggiornamenti non riuscito', { error: String(e) });
+      setStatus('idle');
+    }
+  };
+  firstCheck = setTimeout(check, FIRST_CHECK_DELAY_MS);
+  periodic = setInterval(check, CHECK_INTERVAL_MS);
+  // I timer non devono tenere vivo il processo.
+  firstCheck.unref?.();
+  periodic.unref?.();
+  return updater;
+}

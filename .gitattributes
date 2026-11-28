@@ -1,0 +1,4 @@
+# Fine riga LF anche nei checkout su Windows: oxfmt --check (npm run lint) segnala come non formattati i file con CRLF.
+* text=auto eol=lf
+*.ico binary
+*.png binary
