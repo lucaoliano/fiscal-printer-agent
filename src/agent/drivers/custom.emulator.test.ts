@@ -267,11 +267,15 @@ describe('CustomDriver contro l’emulatore: reso, annullo e chiusure', () => {
     expect(await driver.getStatus()).toEqual({
       state: 'ready',
       paperNearEnd: false,
+      journalNearEnd: false,
+      journalFull: false,
     });
     emu.setPaper({ nearEnd: true });
     expect(await driver.getStatus()).toEqual({
       state: 'ready',
       paperNearEnd: true,
+      journalNearEnd: false,
+      journalFull: false,
     });
     emu.setCoverOpen(true);
     expect(await driver.getStatus()).toMatchObject({ state: 'cover_open' });
@@ -387,6 +391,55 @@ describe('CustomDriver contro l’emulatore: guasti', () => {
       });
     },
   );
+});
+
+describe('CustomDriver contro l’emulatore: stampa di prova e stato RT', () => {
+  const testCtx = { idempotencyKey: 'k-1', locale: 'it' as const };
+
+  it('la stampa di prova non emette documenti né cambia i totali, e la stampante resta libera', async () => {
+    const { emu, driver } = await start();
+    const before = emu.snapshot();
+    await driver.testPrint(testCtx);
+    const after = emu.snapshot();
+    expect(emu.documents).toHaveLength(0);
+    expect(after).toEqual(before);
+    expect(after.nonFiscalOpen).toBe(false);
+    expect(emu.unknownCommands).toEqual([]);
+    expect(emu.commandLog).toContain('40011');
+    expect(emu.commandLog).toContain('4004');
+    // e una vendita subito dopo riesce
+    await driver.printReceipt(receipt, ctx);
+    expect(emu.documents).toHaveLength(1);
+  });
+
+  it('risposta persa alla chiusura: nulla di fiscale emesso, il documento non fiscale non blocca la vendita dopo', async () => {
+    const { emu, driver } = await start();
+    emu.inject('4004', { kind: 'lose-command' });
+    await expect(driver.testPrint(testCtx)).rejects.toMatchObject({
+      outcome: 'not_sent',
+    });
+    await driver.printReceipt(receipt, ctx);
+    expect(emu.documents).toHaveLength(1);
+    expect(emu.snapshot().nonFiscalOpen).toBe(false);
+  });
+
+  it('stato RT: matricola, servizio e addestramento; il resto non è supportato dall’emulatore e dà null', async () => {
+    const { driver } = await start();
+    const s = await driver.getRtStatus();
+    expect(s.isRT).toBe(true);
+    expect(s.inService).toBe(true);
+    expect(s.trainingMode).toBe(false);
+    expect(s.serialNumber).toBe(SERIAL);
+  });
+
+  it('stato RT con registratore non in servizio', async () => {
+    const { emu, driver } = await start();
+    emu.setRtInService(false);
+    expect(await driver.getRtStatus()).toMatchObject({
+      isRT: true,
+      inService: false,
+    });
+  });
 });
 
 describe('CustomDriver contro l’emulatore: protocollo CUSTOM DLL', () => {

@@ -8,6 +8,9 @@ import type {
   FiscalPrinterDriver,
   ReceiptRequest,
   ReceiptResult,
+  RtStatus,
+  TestPrintContext,
+  TestPrintResult,
 } from './driver';
 import { ConfigError } from './driver';
 
@@ -24,6 +27,8 @@ export class FakeDriver implements FiscalPrinterDriver {
     void: true,
     lottery: true,
     xReport: true,
+    testPrint: true,
+    rtStatus: true,
   };
   printed: ReceiptRequest[] = [];
   connects = 0;
@@ -32,6 +37,22 @@ export class FakeDriver implements FiscalPrinterDriver {
   status: DeviceStatus = { state: 'ready', paperNearEnd: false };
   /** Se valorizzata, `printReceipt` attende questa promise (per simulare un'emissione lenta). */
   gate: Promise<void> | null = null;
+  testPrints: TestPrintContext[] = [];
+  /** Se valorizzata, `testPrint` attende questa promise. */
+  testPrintGate: Promise<void> | null = null;
+  rtStatus: RtStatus = {
+    isRT: true,
+    inService: true,
+    trainingMode: false,
+    serialNumber: '99IEB000000',
+    inServiceSince: '2024-03-15',
+    journal: { usedPercent: 42.5, nearEnd: false, full: false },
+    transmission: {
+      ok: true,
+      errorCodes: { application: '000', http: '200', xml: '000' },
+    },
+  };
+  rtStatusReads = 0;
 
   async connect(): Promise<void> {
     this.connects++;
@@ -68,6 +89,26 @@ export class FakeDriver implements FiscalPrinterDriver {
     return { zReportNumber: 8 };
   }
   async printXReport(): Promise<void> {}
+  async testPrint(ctx: TestPrintContext): Promise<TestPrintResult> {
+    await this.testPrintGate;
+    if (this.nextError) {
+      const e = this.nextError;
+      this.nextError = null;
+      throw e;
+    }
+    this.testPrints.push(ctx);
+    return { printedAt: '2026-01-15T10:30:00.000Z' };
+  }
+  async getRtStatus(): Promise<RtStatus> {
+    this.rtStatusReads++;
+    await this.gate;
+    if (this.nextError) {
+      const e = this.nextError;
+      this.nextError = null;
+      throw e;
+    }
+    return this.rtStatus;
+  }
 }
 
 export function fakeDescriptor(
@@ -76,7 +117,9 @@ export function fakeDescriptor(
   return {
     id: 'fake',
     label: 'Stampante finta',
-    fields: [{ key: 'host', label: 'Indirizzo', type: 'text', required: true }],
+    fields: () => [
+      { key: 'host', label: 'Indirizzo', type: 'text', required: true },
+    ],
     parseConfig(raw) {
       const host = (raw as { host?: unknown } | null)?.host;
       if (typeof host !== 'string' || !host)

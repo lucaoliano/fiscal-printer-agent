@@ -6,6 +6,8 @@ import {
   type DriverDescriptor,
   type DriverLogger,
   type FiscalPrinterDriver,
+  type RtStatus,
+  type TestPrintResult,
 } from './driver';
 import {
   hashRequest,
@@ -14,6 +16,7 @@ import {
   type OperationKind,
   type OperationRecord,
 } from './journal';
+import { LocalizedError, msg, type Locale } from './i18n';
 import { Mutex } from './mutex';
 import type { DriverRegistry } from './registry';
 
@@ -34,17 +37,22 @@ export interface AgentActivity {
   unknownOperations: number;
 }
 
+/** Stato del registratore telematico più l'esito della lettura: `busy` e `offline` non hanno dati. */
+export type RtStatusReport = { state: 'ready' | 'busy' | 'offline' } & RtStatus;
+
 export type ExecuteOutcome<T> =
   | { replay: false; result: T }
   | { replay: true; result: unknown };
 
 /** Un'operazione con la stessa chiave è in corso o ha esito ignoto: va riconciliata, non ripetuta. */
-export class OperationBlockedError extends Error {
+export class OperationBlockedError extends LocalizedError {
   constructor(readonly record: OperationRecord) {
     super(
-      record.status === 'running'
-        ? "Un'operazione con questa chiave è già in corso."
-        : "L'esito dell'operazione precedente con questa chiave è ignoto: controlla cosa ha emesso il registratore e riconciliala.",
+      msg(
+        record.status === 'running'
+          ? 'agent.operationRunning'
+          : 'agent.operationUnknown',
+      ),
     );
     this.name = 'OperationBlockedError';
   }
@@ -96,7 +104,9 @@ export class Agent {
     if (driverId !== null) {
       const descriptor = this.registry.get(driverId);
       if (!descriptor)
-        throw new ConfigError(`Stampante non supportata: ${driverId}.`);
+        throw new ConfigError(
+          msg('agent.printerNotSupported', { id: driverId }),
+        );
       next = {
         descriptor,
         driver: descriptor.create(descriptor.parseConfig(rawConfig), {
@@ -126,7 +136,7 @@ export class Agent {
       throw new DriverError(
         'NOT_CONFIGURED',
         'not_sent',
-        "Nessuna stampante configurata: apri le impostazioni dell'agent.",
+        msg('agent.notConfigured'),
       );
     const busy: DeviceStatus = { state: 'busy', paperNearEnd: false };
     const status = await this.queue.tryRunExclusive(async () => {
@@ -147,6 +157,64 @@ export class Agent {
       }
     });
     return status ?? busy;
+  }
+
+  /**
+   * Stato del registratore telematico. Come `getStatus`: se un comando è in corso risponde `busy` senza mettersi in coda,
+   * se la stampante non risponde `offline`; la lettura non passa dal journal (non emette nulla).
+   */
+  async getRtStatus(): Promise<RtStatusReport> {
+    const driver = this.driver;
+    if (!driver)
+      throw new DriverError(
+        'NOT_CONFIGURED',
+        'not_sent',
+        msg('agent.notConfigured'),
+      );
+    if (!driver.capabilities.rtStatus || !driver.getRtStatus)
+      throw new DriverError(
+        'UNSUPPORTED',
+        'not_sent',
+        msg('http.unsupportedCapability', {
+          what: msg('http.capabilityRtStatus'),
+        }),
+      );
+    const none = (state: 'busy' | 'offline'): RtStatusReport => ({
+      state,
+      isRT: null,
+      inService: null,
+      trainingMode: null,
+      serialNumber: null,
+      inServiceSince: null,
+      journal: { usedPercent: null, nearEnd: null, full: null },
+      transmission: null,
+    });
+    const report = await this.queue.tryRunExclusive(
+      async (): Promise<RtStatusReport> => {
+        try {
+          const ready = await this.ready();
+          return { state: 'ready', ...(await ready.getRtStatus!()) };
+        } catch (e) {
+          if (
+            e instanceof DriverError &&
+            (e.code === 'OFFLINE' || e.outcome === 'not_sent')
+          )
+            return none('offline');
+          throw e;
+        }
+      },
+    );
+    return report ?? none('busy');
+  }
+
+  /** Stampa di prova non fiscale, idempotente come le altre operazioni (vedi `execute`). */
+  testPrint(
+    key: string,
+    locale: Locale,
+  ): Promise<ExecuteOutcome<TestPrintResult>> {
+    return this.execute('test-print', key, null, (driver) =>
+      runTestPrint(driver, key, locale),
+    );
   }
 
   /**
@@ -225,7 +293,7 @@ export class Agent {
       throw new DriverError(
         'NOT_CONFIGURED',
         'not_sent',
-        "Nessuna stampante configurata: apri le impostazioni dell'agent.",
+        msg('agent.notConfigured'),
       );
     if (!this.connected) {
       try {
@@ -238,17 +306,31 @@ export class Agent {
         });
         throw e instanceof DriverError
           ? e
-          : new DriverError(
-              'OFFLINE',
-              'not_sent',
-              'Stampante non raggiungibile.',
-              { cause: e },
-            );
+          : new DriverError('OFFLINE', 'not_sent', msg('agent.unreachable'), {
+              cause: e,
+            });
       }
       this.connected = true;
     }
     return driver;
   }
+}
+
+/** Verifica la capacità e stampa: usata dall'API HTTP e dalla finestra impostazioni. */
+export function runTestPrint(
+  driver: FiscalPrinterDriver,
+  key: string,
+  locale: Locale,
+): Promise<TestPrintResult> {
+  if (!driver.capabilities.testPrint || !driver.testPrint)
+    throw new DriverError(
+      'UNSUPPORTED',
+      'not_sent',
+      msg('http.unsupportedCapability', {
+        what: msg('http.capabilityTestPrint'),
+      }),
+    );
+  return driver.testPrint({ idempotencyKey: key, locale });
 }
 
 /** Un errore che il driver non ha classificato è trattato come esito ignoto: mai dare per scontato che non sia partito. */
@@ -257,7 +339,7 @@ function toDriverError(e: unknown): DriverError {
   return new DriverError(
     'UNKNOWN_OUTCOME',
     'unknown',
-    "Errore imprevisto durante l'operazione sul registratore.",
+    msg('agent.unexpected'),
     { cause: e },
   );
 }

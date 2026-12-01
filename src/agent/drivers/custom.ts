@@ -24,9 +24,13 @@ import {
   type ReceiptRequest,
   type ReceiptResult,
   type RefundRequest,
+  type RtStatus,
+  type TestPrintContext,
+  type TestPrintResult,
   type VoidRequest,
   type ZReportResult,
 } from '../driver';
+import { msg, t, type Locale, type MessageKey, type MessageRef } from '../i18n';
 import { lineTotalCents, totalCents } from '../validation';
 
 export type CustomConnection =
@@ -111,6 +115,43 @@ function codeForKind(kind: CustomFiscalError['kind']): DriverErrorCode {
   }
 }
 
+/** Codici di errore del registratore (protocollo Custom) raggruppati per messaggio; il testo italiano è quello della libreria. */
+const ERROR_MESSAGE_BY_CODE = new Map<number, MessageKey>();
+for (const [key, codes] of [
+  ['custom.err.tech', [2, 6, 15, 18, 19, 65, 66, 67, 68]],
+  [
+    'custom.err.illegal',
+    [3, 5, 9, 24, 25, 30, 31, 32, 33, 35, 36, 40, 52, 53, 57],
+  ],
+  ['custom.err.state', [4, 54, 55]],
+  ['custom.err.word', [7]],
+  ['custom.err.busy', [8]],
+  ['custom.err.totalOverflow', [10]],
+  ['custom.err.itemAmount', [11]],
+  ['custom.err.date', [12, 13, 14, 22]],
+  ['custom.err.paperEmpty', [16]],
+  ['custom.err.missingDevices', [17, 56]],
+  ['custom.err.communication', [20]],
+  ['custom.err.negativeTotal', [23]],
+  ['custom.err.memoryDisconnected', [50]],
+  ['custom.err.memoryFull', [51]],
+  ['custom.err.coverOpen', [64]],
+  ['custom.err.internalExtended', [99]],
+] as const satisfies ReadonlyArray<readonly [MessageKey, readonly number[]]>) {
+  for (const code of codes) ERROR_MESSAGE_BY_CODE.set(code, key);
+}
+
+/** Il messaggio di un rifiuto del registratore, traducibile (un codice sconosciuto resta generico, come nella libreria). */
+export function printerErrorMessage(e: CustomFiscalError): MessageRef {
+  const key = ERROR_MESSAGE_BY_CODE.get(e.code);
+  const description = key
+    ? msg(key as 'custom.err.tech')
+    : msg('custom.err.generic', { code: e.code });
+  return e.extendedCode
+    ? msg('custom.err.withExtended', { description, code: e.extendedCode })
+    : description;
+}
+
 /** Traduce gli errori della libreria nel contratto dell'agent, tenendo conto di cosa può essere già stato emesso. */
 export function mapCustomError(
   e: unknown,
@@ -122,17 +163,22 @@ export function mapCustomError(
   if (e instanceof CustomFiscalError) {
     // Il registratore ha risposto con un rifiuto: se non ha ancora accettato pagamenti, non è stato emesso nulla.
     if (partiallyPaid) return unknownOutcome(e);
-    return new DriverError(codeForKind(e.kind), 'rejected', e.message, {
-      retryable: RETRYABLE_KINDS.has(e.kind),
-      cause: e,
-    });
+    return new DriverError(
+      codeForKind(e.kind),
+      'rejected',
+      printerErrorMessage(e),
+      {
+        retryable: RETRYABLE_KINDS.has(e.kind),
+        cause: e,
+      },
+    );
   }
   if (e instanceof CustomOperationNotAllowedError) {
     if (partiallyPaid) return unknownOutcome(e);
     return new DriverError(
       'REJECTED',
       'rejected',
-      `Operazione rifiutata dal registratore: ${e.message}.`,
+      msg('custom.operationRefused', { reason: e.message }),
       { cause: e },
     );
   }
@@ -140,7 +186,7 @@ export function mapCustomError(
     return new DriverError(
       'VALIDATION',
       'not_sent',
-      `Dati non accettati dal registratore: ${e.message}`,
+      msg('custom.dataRejected', { reason: e.message }),
       { cause: e },
     );
   }
@@ -154,7 +200,7 @@ export function mapCustomError(
     return new DriverError(
       'OFFLINE',
       'not_sent',
-      'La stampante non risponde: nessun documento è stato emesso, riprova.',
+      msg('custom.noAnswerNothingIssued'),
       {
         cause: e,
       },
@@ -165,7 +211,7 @@ export function mapCustomError(
     : new DriverError(
         'OFFLINE',
         'not_sent',
-        'Errore imprevisto prima del pagamento: nessun documento emesso.',
+        msg('custom.unexpectedBeforePayment'),
         { cause: e },
       );
 }
@@ -174,7 +220,7 @@ function unknownOutcome(cause: unknown): DriverError {
   return new DriverError(
     'UNKNOWN_OUTCOME',
     'unknown',
-    "Non è noto se il documento sia stato emesso: controlla lo scontrino stampato e riconcilia l'operazione.",
+    msg('custom.unknownOutcome'),
     { cause },
   );
 }
@@ -191,6 +237,8 @@ export class CustomDriver implements FiscalPrinterDriver {
     void: true,
     lottery: true,
     xReport: true,
+    testPrint: true,
+    rtStatus: true,
   };
   private printer: CustomFiscalPrinter | null = null;
   private vatTable: number[] | null = null;
@@ -201,6 +249,7 @@ export class CustomDriver implements FiscalPrinterDriver {
     private readonly config: CustomDriverConfig,
     private readonly logger: DriverLogger,
     private readonly factory: PrinterFactory = defaultFactory,
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   async connect(): Promise<void> {
@@ -243,7 +292,12 @@ export class CustomDriver implements FiscalPrinterDriver {
         : s.paperEmpty
           ? 'paper_out'
           : 'ready';
-      return { state, paperNearEnd: s.paperNearEnd };
+      return {
+        state,
+        paperNearEnd: s.paperNearEnd,
+        journalNearEnd: s.journalNearEnd,
+        journalFull: s.journalEmpty,
+      };
     } catch (e) {
       throw mapCustomError(e);
     }
@@ -306,7 +360,9 @@ export class CustomDriver implements FiscalPrinterDriver {
           throw new DriverError(
             'REJECTED',
             'rejected',
-            `Reso non eseguito: ${emitted.reason ?? 'rifiutato dal registratore'}.`,
+            msg('custom.refundNotDone', {
+              reason: emitted.reason ?? msg('custom.refusedByPrinter'),
+            }),
           );
         }
         // Il documento di reso resta aperto: si registrano gli articoli resi e si chiude, senza incasso.
@@ -337,7 +393,9 @@ export class CustomDriver implements FiscalPrinterDriver {
         throw new DriverError(
           'REJECTED',
           'rejected',
-          `Annullo non eseguito: ${result.reason ?? 'rifiutato dal registratore'}.`,
+          msg('custom.voidNotDone', {
+            reason: result.reason ?? msg('custom.refusedByPrinter'),
+          }),
         );
       }
       // Se l'annullo non è stato chiuso dalla stampante stessa, il documento resta aperto e va chiuso.
@@ -377,9 +435,101 @@ export class CustomDriver implements FiscalPrinterDriver {
     }
   }
 
+  /**
+   * Documento non fiscale con testi fissi (nessun dato del cliente): non tocca i totali fiscali.
+   * Un errore dopo l'apertura chiude il documento se possibile; in ogni caso il prossimo comando riparte da `resetPrinter`,
+   * che chiude un documento non fiscale rimasto aperto. Nulla di fiscale è mai emesso: gli errori non sono mai «esito ignoto».
+   */
+  async testPrint(ctx: TestPrintContext): Promise<TestPrintResult> {
+    const phase: Phase = { inPayment: false, registered: 0 };
+    const now = this.now();
+    let opened = false;
+    let printer: CustomFiscalPrinter | null = null;
+    try {
+      printer = await this.prepared();
+      const width = Math.min(
+        MAX_NORMAL_LINE,
+        Math.max(MIN_NORMAL_LINE, printer.descriptionLength || 0),
+      );
+      const lines = testPrintLines(ctx.locale, now, width);
+      opened = true;
+      await printer.beginNonFiscal({ printHeader: true });
+      for (const line of lines) await printer.printNormal(line);
+      await printer.endNonFiscal();
+    } catch (e) {
+      this.needsRecovery = true;
+      if (opened && printer) {
+        await printer.endNonFiscal().catch(() => undefined);
+      }
+      throw mapCustomError(e, phase);
+    }
+    return { printedAt: now.toISOString() };
+  }
+
+  /**
+   * Stato del registratore telematico. Letture indipendenti: una che fallisce dà `null` per la sua parte.
+   * Se cade il collegamento le altre si saltano; se nessuna lettura riesce l'errore è quello della prima.
+   */
+  async getRtStatus(): Promise<RtStatus> {
+    const printer = this.require();
+    const status: RtStatus = {
+      isRT: null,
+      inService: null,
+      trainingMode: null,
+      serialNumber: null,
+      inServiceSince: null,
+      journal: { usedPercent: null, nearEnd: null, full: null },
+      transmission: null,
+    };
+    let succeeded = 0;
+    let failure: DriverError | null = null;
+    let linkDown = false;
+    const read = async (fn: () => Promise<void>): Promise<void> => {
+      if (linkDown) return;
+      try {
+        await fn();
+        succeeded++;
+      } catch (e) {
+        const error = mapCustomError(e);
+        failure ??= error;
+        if (error.code === 'OFFLINE') linkDown = true;
+        // Solo il codice: la matricola e i dati del registratore non vanno nel log.
+        this.logger.warn('Lettura dello stato del registratore non riuscita', {
+          code: error.code,
+        });
+      }
+    };
+
+    await read(async () => {
+      const rt = await printer.getRTStatus();
+      status.isRT = rt.isRT === true;
+      status.inService = rt.inService === true;
+      status.trainingMode = rt.trainingMode === true;
+      status.serialNumber = parseSerial(rt.matrRt);
+      status.inServiceSince = parseServiceDate(rt.dataInServizio);
+    });
+    await read(async () => {
+      const s = await printer.getPrinterStatus();
+      status.journal.nearEnd = s.journalNearEnd === true;
+      status.journal.full = s.journalEmpty === true;
+    });
+    await read(async () => {
+      status.journal.usedPercent = parsePercent(
+        await printer.getDGFEPercentage(),
+      );
+    });
+    await read(async () => {
+      status.transmission = parseTransmission(
+        await printer.getRTConnectionStatus(),
+      );
+    });
+    if (succeeded === 0 && failure) throw failure;
+    return status;
+  }
+
   private require(): CustomFiscalPrinter {
     if (!this.printer)
-      throw new DriverError('OFFLINE', 'not_sent', 'Stampante non connessa.');
+      throw new DriverError('OFFLINE', 'not_sent', msg('custom.notConnected'));
     return this.printer;
   }
 
@@ -424,11 +574,7 @@ export class CustomDriver implements FiscalPrinterDriver {
     ratePercent: number,
   ): Promise<number> {
     if (ratePercent === 0) {
-      throw new DriverError(
-        'VALIDATION',
-        'not_sent',
-        'Aliquota 0%: la gestione di esenti e non imponibili va configurata con un reparto.',
-      );
+      throw new DriverError('VALIDATION', 'not_sent', msg('custom.vatZero'));
     }
     for (const refresh of [false, true]) {
       if (refresh || !this.vatTable)
@@ -439,7 +585,7 @@ export class CustomDriver implements FiscalPrinterDriver {
     throw new DriverError(
       'VALIDATION',
       'not_sent',
-      `L'aliquota IVA ${ratePercent}% non è programmata nella stampante.`,
+      msg('custom.vatNotProgrammed', { rate: ratePercent }),
     );
   }
 
@@ -459,7 +605,11 @@ export class CustomDriver implements FiscalPrinterDriver {
       throw new DriverError(
         'VALIDATION',
         'not_sent',
-        `Pagamento ${p.method === 'card' ? 'con carta' : 'altro'} non configurato: indica nelle impostazioni la forma di pagamento programmata nella stampante.`,
+        msg(
+          p.method === 'card'
+            ? 'custom.cardNotConfigured'
+            : 'custom.otherNotConfigured',
+        ),
       );
     }
     return {
@@ -492,6 +642,129 @@ export class CustomDriver implements FiscalPrinterDriver {
   }
 }
 
+/** Il registratore accetta al massimo 44 caratteri per riga di testo (sequenze di escape comprese). */
+const MAX_NORMAL_LINE = 44;
+/** Le stampanti a 58 mm hanno 32 colonne: sotto non si scende, anche se la descrizione degli articoli è più corta. */
+const MIN_NORMAL_LINE = 32;
+
+/** Testo della stampa di prova: solo ASCII (le code pagine dei registratori sono incerte), righe entro `width`. */
+export function testPrintLines(
+  locale: Locale,
+  now: Date,
+  width: number,
+): string[] {
+  const p = (n: number) => String(n).padStart(2, '0');
+  const dateTime = `${p(now.getDate())}/${p(now.getMonth() + 1)}/${now.getFullYear()} ${p(now.getHours())}:${p(now.getMinutes())}`;
+  return [
+    t(locale, 'app.name'),
+    t(locale, 'custom.testPrint.heading'),
+    t(locale, 'custom.testPrint.dateTime', { dateTime }),
+    t(locale, 'custom.testPrint.ok'),
+    t(locale, 'custom.testPrint.noValue'),
+  ].flatMap((line) => wrapAscii(line, width));
+}
+
+/** Toglie accenti e simboli non ASCII e va a capo entro `width` colonne (anche una parola più lunga della riga). */
+export function wrapAscii(text: string, width: number): string[] {
+  const clean = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u2010-\u2015]/g, '-')
+    .replace(/[^\x20-\x7e]/g, '?')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const lines: string[] = [];
+  let current = '';
+  for (let word of clean.split(' ')) {
+    while (word.length > width) {
+      if (current) {
+        lines.push(current);
+        current = '';
+      }
+      lines.push(word.slice(0, width));
+      word = word.slice(width);
+    }
+    if (current && current.length + 1 + word.length > width) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = current ? `${current} ${word}` : word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+/** Matricola: solo lettere e cifre, fino a 16 caratteri; qualunque altra cosa è «non letta». */
+export function parseSerial(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const v = raw.trim();
+  return /^[A-Za-z0-9]{1,16}$/.test(v) ? v : null;
+}
+
+/** `GGMMAA` → `AAAA-MM-GG` (secolo 20xx); `null` se vuota, non numerica o non è una data reale. */
+export function parseServiceDate(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(raw.trim());
+  if (!m) return null;
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  const year = 2000 + Number(m[3]);
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() !== month - 1 ||
+    d.getUTCDate() !== day
+  )
+    return null;
+  return `${year}-${m[2]}-${m[1]}`;
+}
+
+/** Percentuale 0-100 con un decimale; non finita o fuori scala → `null`. */
+export function parsePercent(raw: unknown): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+  if (raw < 0 || raw > 100) return null;
+  return Math.round(raw * 10) / 10;
+}
+
+function errorCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const v = raw.trim();
+  return /^[A-Za-z0-9]{1,3}$/.test(v) ? v : null;
+}
+
+const isZeroCode = (code: string | null) => code === null || /^0+$/.test(code);
+
+/**
+ * Ultimo invio telematico (1510): `commandStatus` «1» = riuscito, `httpError` 200 = riuscito, gli altri codici
+ * sono errori se diversi da zero. Una risposta vuota vuol dire «non disponibile» (`null`).
+ */
+export function parseTransmission(raw: {
+  commandStatus?: unknown;
+  applError?: unknown;
+  httpError?: unknown;
+  xmlError?: unknown;
+}): RtStatus['transmission'] {
+  const status =
+    typeof raw.commandStatus === 'string' ? raw.commandStatus.trim() : '';
+  const errorCodes = {
+    application: errorCode(raw.applError),
+    http: errorCode(raw.httpError),
+    xml: errorCode(raw.xmlError),
+  };
+  if (status === '' && Object.values(errorCodes).every((c) => c === null))
+    return null;
+  const httpFailed =
+    errorCodes.http !== null &&
+    !isZeroCode(errorCodes.http) &&
+    !/^2\d\d$/.test(errorCodes.http);
+  const failed =
+    !isZeroCode(errorCodes.application) ||
+    !isZeroCode(errorCodes.xml) ||
+    httpFailed;
+  return { ok: failed ? false : status === '1' ? true : null, errorCodes };
+}
+
 /** Alla libreria si passano solo i messaggi di avviso, senza i frame (contengono codice fiscale e lotteria del cliente). */
 function safeLogger(logger: DriverLogger): PrinterLogger {
   return {
@@ -505,18 +778,16 @@ function safeLogger(logger: DriverLogger): PrinterLogger {
 function describeUnreachable(
   config: CustomDriverConfig,
   cause: unknown,
-): string {
+): MessageRef {
   const c = config.connection;
   const base =
     c.kind === 'tcp'
-      ? `Stampante non raggiungibile su ${c.host}:${c.port}.`
-      : `Stampante non raggiungibile sulla porta seriale ${c.path}: controlla il cavo e che nessun altro programma la usi.`;
+      ? msg('custom.unreachableTcp', { host: c.host, port: c.port })
+      : msg('custom.unreachableSerial', { path: c.path });
   // Collegata ma senza risposta leggibile: di solito il protocollo scelto non è quello della stampante.
   const answeredBadly =
     cause instanceof CustomTimeoutError || cause instanceof CustomProtocolError;
-  return answeredBadly
-    ? `${base} Se la stampante è accesa e il collegamento è giusto, controlla che «Protocollo» sia lo stesso impostato nella stampante, in (910) PARAMETRI COMUNICAZ. → PROTOCOLLO.`
-    : base;
+  return answeredBadly ? msg('custom.unreachableProtocol', { base }) : base;
 }
 
 function parseConnection(o: Record<string, unknown>): CustomConnection {
@@ -528,9 +799,7 @@ function parseConnection(o: Record<string, unknown>): CustomConnection {
       path.includes('..') ||
       !/^(\/dev\/[A-Za-z0-9._/-]{1,100}|COM[0-9]{1,3})$/.test(path)
     ) {
-      throw new ConfigError(
-        "Porta seriale non valida: scegli una porta dall'elenco (per esempio /dev/ttyACM0 o COM3).",
-      );
+      throw new ConfigError(msg('custom.serialInvalid'));
     }
     const baudRate =
       o.baudRate === undefined || o.baudRate === ''
@@ -538,24 +807,19 @@ function parseConnection(o: Record<string, unknown>): CustomConnection {
         : Number(o.baudRate);
     if (!(BAUD_RATES as readonly number[]).includes(baudRate)) {
       throw new ConfigError(
-        `Velocità non valida: usa ${BAUD_RATES.join(', ')} baud.`,
+        msg('custom.baudInvalid', { rates: BAUD_RATES.join(', ') }),
       );
     }
     return { kind: 'serial', path, baudRate };
   }
-  if (kind !== 'tcp')
-    throw new ConfigError(
-      'Collegamento non valido: scegli Ethernet o porta seriale.',
-    );
+  if (kind !== 'tcp') throw new ConfigError(msg('custom.connectionInvalid'));
   const host = typeof o.host === 'string' ? o.host.trim() : '';
   if (!/^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(host)) {
-    throw new ConfigError(
-      'Indirizzo della stampante non valido: indica un indirizzo IP o un nome, senza http:// né porta.',
-    );
+    throw new ConfigError(msg('custom.hostInvalid'));
   }
   const port = o.port === undefined || o.port === '' ? 9100 : Number(o.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new ConfigError('Porta non valida: serve un numero da 1 a 65535.');
+    throw new ConfigError(msg('custom.portInvalid'));
   }
   return { kind: 'tcp', host, port };
 }
@@ -565,9 +829,7 @@ function parseProtocol(value: unknown): CustomProtocol {
     return DEFAULT_PROTOCOL;
   }
   if (!(PROTOCOLS as readonly unknown[]).includes(value)) {
-    throw new ConfigError(
-      'Protocollo non valido: scegli «Custom» o «Custom DLL», come impostato nella stampante.',
-    );
+    throw new ConfigError(msg('custom.protocolInvalid'));
   }
   return value as CustomProtocol;
 }
@@ -577,21 +839,22 @@ function parseConfig(raw: unknown): CustomDriverConfig {
     string,
     unknown
   >;
-  const paymentId = (value: unknown, what: string): number | undefined => {
+  const paymentId = (value: unknown, what: MessageRef): number | undefined => {
     if (value === undefined || value === null || value === '') return undefined;
     const n = Number(value);
     if (!Number.isInteger(n) || n < 1 || n > 10) {
-      throw new ConfigError(
-        `${what}: serve un numero da 1 a 10, come programmato nella stampante.`,
-      );
+      throw new ConfigError(msg('custom.paymentIdInvalid', { what }));
     }
     return n;
   };
   return {
     connection: parseConnection(o),
     protocol: parseProtocol(o.protocol),
-    cardPaymentId: paymentId(o.cardPaymentId, 'Forma di pagamento «carta»'),
-    otherPaymentId: paymentId(o.otherPaymentId, 'Forma di pagamento «altro»'),
+    cardPaymentId: paymentId(o.cardPaymentId, msg('custom.name.cardPayment')),
+    otherPaymentId: paymentId(
+      o.otherPaymentId,
+      msg('custom.name.otherPayment'),
+    ),
   };
 }
 
@@ -601,28 +864,28 @@ export function createCustomDescriptor(
   return {
     id: 'custom-rt',
     label: 'Custom RT (Q3X-F, Kube II-F, Big Plus)',
-    fields: [
+    fields: (locale: Locale) => [
       {
         key: 'connection',
-        label: 'Collegamento',
+        label: t(locale, 'custom.field.connection'),
         type: 'select',
         required: true,
         options: [
-          { value: 'tcp', label: 'Ethernet (TCP/IP)' },
-          { value: 'serial', label: 'Porta seriale / USB' },
+          { value: 'tcp', label: t(locale, 'custom.option.tcp') },
+          { value: 'serial', label: t(locale, 'custom.option.serial') },
         ],
         defaultValue: 'tcp',
       },
       {
         key: 'host',
-        label: 'Indirizzo IP',
+        label: t(locale, 'custom.field.host'),
         type: 'text',
         required: true,
         visibleWhen: { key: 'connection', values: ['tcp'] },
       },
       {
         key: 'port',
-        label: 'Porta',
+        label: t(locale, 'custom.field.port'),
         type: 'number',
         required: false,
         defaultValue: 9100,
@@ -630,14 +893,14 @@ export function createCustomDescriptor(
       },
       {
         key: 'path',
-        label: 'Porta seriale',
+        label: t(locale, 'custom.field.path'),
         type: 'serial-port',
         required: true,
         visibleWhen: { key: 'connection', values: ['serial'] },
       },
       {
         key: 'baudRate',
-        label: 'Velocità (baud)',
+        label: t(locale, 'custom.field.baudRate'),
         type: 'select',
         required: false,
         options: BAUD_RATES.map((b) => ({
@@ -649,25 +912,28 @@ export function createCustomDescriptor(
       },
       {
         key: 'protocol',
-        label: 'Protocollo',
+        label: t(locale, 'custom.field.protocol'),
         type: 'select',
         required: true,
         options: [
-          { value: 'custom', label: 'Custom' },
-          { value: 'custom-dll', label: 'Custom DLL' },
+          { value: 'custom', label: t(locale, 'custom.option.protocolCustom') },
+          {
+            value: 'custom-dll',
+            label: t(locale, 'custom.option.protocolCustomDll'),
+          },
         ],
         defaultValue: DEFAULT_PROTOCOL,
-        hint: 'Scegli il valore mostrato nel menu di programmazione della stampante, in (910) PARAMETRI COMUNICAZ. → PROTOCOLLO.',
+        hint: t(locale, 'custom.hint.protocol'),
       },
       {
         key: 'cardPaymentId',
-        label: 'Forma di pagamento «carta» (1-10)',
+        label: t(locale, 'custom.field.cardPayment'),
         type: 'number',
         required: false,
       },
       {
         key: 'otherPaymentId',
-        label: 'Forma di pagamento «altro» (1-10)',
+        label: t(locale, 'custom.field.otherPayment'),
         type: 'number',
         required: false,
       },

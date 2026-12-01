@@ -1,13 +1,26 @@
 import { timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { OperationBlockedError, type Agent, type AgentLogger } from './agent';
+import {
+  OperationBlockedError,
+  runTestPrint,
+  type Agent,
+  type AgentLogger,
+} from './agent';
 import {
   ConfigError,
   DriverError,
   type DriverErrorCode,
   type FiscalPrinterDriver,
 } from './driver';
+import {
+  LocalizedError,
+  localeFromAcceptLanguage,
+  msg,
+  t,
+  type Locale,
+  type MessageRef,
+} from './i18n';
 import { JournalError, type OperationKind } from './journal';
 import type { HttpSettings } from './settings';
 import {
@@ -37,11 +50,11 @@ const STATUS_BY_CODE: Record<DriverErrorCode, number> = {
   UNKNOWN_OUTCOME: 409,
 };
 
-class HttpError extends Error {
+class HttpError extends LocalizedError {
   constructor(
     readonly status: number,
     readonly code: string,
-    message: string,
+    message: string | MessageRef,
     readonly extra: Record<string, unknown> = {},
   ) {
     super(message);
@@ -54,6 +67,7 @@ interface Operation {
     agent: Agent,
     key: string,
     body: unknown,
+    locale: Locale,
   ): Promise<{ replay: boolean; result: unknown }>;
 }
 
@@ -64,24 +78,25 @@ function operation<T>(
     driver: FiscalPrinterDriver,
     request: T,
     key: string,
+    locale: Locale,
   ) => Promise<unknown>,
 ): Operation {
   return {
-    handle: (agent, key, body) => {
+    handle: (agent, key, body, locale) => {
       const request = parse(body);
       return agent.execute(kind, key, request, (driver) =>
-        run(driver, request, key),
+        run(driver, request, key, locale),
       );
     },
   };
 }
 
-function requireCapability(supported: boolean, what: string): void {
+function requireCapability(supported: boolean, what: MessageRef): void {
   if (!supported)
     throw new DriverError(
       'UNSUPPORTED',
       'not_sent',
-      `Questa stampante non supporta ${what}.`,
+      msg('http.unsupportedCapability', { what }),
     );
 }
 
@@ -101,7 +116,10 @@ const OPERATIONS: Record<string, Operation> = {
     'refund',
     parseRefundRequest,
     (driver, request, key) => {
-      requireCapability(driver.capabilities.refund, 'i resi');
+      requireCapability(
+        driver.capabilities.refund,
+        msg('http.capabilityRefunds'),
+      );
       return driver.printRefund(request, { idempotencyKey: key });
     },
   ),
@@ -109,7 +127,7 @@ const OPERATIONS: Record<string, Operation> = {
     'void',
     parseVoidRequest,
     (driver, request, key) => {
-      requireCapability(driver.capabilities.void, 'gli annulli');
+      requireCapability(driver.capabilities.void, msg('http.capabilityVoids'));
       return driver.voidReceipt(request, { idempotencyKey: key });
     },
   ),
@@ -122,10 +140,18 @@ const OPERATIONS: Record<string, Operation> = {
     'x-report',
     parseEmptyRequest,
     async (driver, _request, key) => {
-      requireCapability(driver.capabilities.xReport, 'il rapporto X');
+      requireCapability(
+        driver.capabilities.xReport,
+        msg('http.capabilityXReport'),
+      );
       await driver.printXReport({ idempotencyKey: key });
       return {};
     },
+  ),
+  [`${API}/test-print`]: operation(
+    'test-print',
+    parseEmptyRequest,
+    (driver, _request, key, locale) => runTestPrint(driver, key, locale),
   ),
 };
 
@@ -146,11 +172,13 @@ export function startHttpServer(
   options: AgentHttpOptions,
 ): Promise<AgentHttpServer> {
   const { settings, logger } = options;
+  // Lingua dei messaggi: italiano salvo richiesta esplicita (Accept-Language); nient'altro nella risposta cambia.
   const server = http.createServer((req, res) => {
-    void handle(req, res, options).catch((e: unknown) => {
+    const locale = localeFromAcceptLanguage(req.headers['accept-language']);
+    void handle(req, res, options, locale).catch((e: unknown) => {
       logger.error('Errore non gestito nella richiesta', { error: String(e) });
       if (!res.headersSent)
-        sendProblem(res, 500, 'INTERNAL', "Errore interno dell'agent.");
+        sendProblem(res, locale, 500, 'INTERNAL', t(locale, 'http.internal'));
       else res.end();
     });
   });
@@ -161,9 +189,7 @@ export function startHttpServer(
     server.once('error', (e: NodeJS.ErrnoException) => {
       reject(
         e.code === 'EADDRINUSE'
-          ? new Error(
-              `La porta ${settings.port} è già in uso: cambiala nelle impostazioni o chiudi l'altro programma.`,
-            )
+          ? new LocalizedError(msg('http.portInUse', { port: settings.port }))
           : e,
       );
     });
@@ -185,13 +211,20 @@ async function handle(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   o: AgentHttpOptions,
+  locale: Locale,
 ): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const method = req.method ?? 'GET';
 
   // DNS rebinding: una pagina esterna che punta il suo dominio a 127.0.0.1 avrebbe un Host diverso.
   if (!isLocalHost(req.headers.host, req.socket.localPort ?? 0)) {
-    return sendProblem(res, 403, 'HOST_NOT_ALLOWED', 'Host non consentito.');
+    return sendProblem(
+      res,
+      locale,
+      403,
+      'HOST_NOT_ALLOWED',
+      t(locale, 'http.hostNotAllowed'),
+    );
   }
 
   const origin = req.headers.origin;
@@ -199,9 +232,10 @@ async function handle(
     if (!o.settings.allowedOrigins.includes(origin)) {
       return sendProblem(
         res,
+        locale,
         403,
         'ORIGIN_NOT_ALLOWED',
-        "Origine non autorizzata: aggiungila nelle impostazioni dell'agent.",
+        t(locale, 'http.originNotAllowed'),
       );
     }
     res.setHeader('Access-Control-Allow-Origin', origin);
@@ -228,16 +262,17 @@ async function handle(
     res.setHeader('WWW-Authenticate', 'Bearer');
     return sendProblem(
       res,
+      locale,
       401,
       'UNAUTHORIZED',
-      'Token mancante o non valido.',
+      t(locale, 'http.unauthorized'),
     );
   }
 
   try {
-    await route(method, url.pathname, req, res, o);
+    await route(method, url.pathname, req, res, o, locale);
   } catch (e) {
-    sendError(res, e, o.logger);
+    sendError(res, e, o.logger, locale);
   }
 }
 
@@ -247,6 +282,7 @@ async function route(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   o: AgentHttpOptions,
+  locale: Locale,
 ): Promise<void> {
   if (method === 'GET' && pathname === `${API}/health`) {
     return sendJson(res, 200, {
@@ -265,11 +301,14 @@ async function route(
   if (method === 'GET' && pathname === `${API}/status`) {
     return sendJson(res, 200, await o.agent.getStatus());
   }
+  if (method === 'GET' && pathname === `${API}/rt-status`) {
+    return sendJson(res, 200, await o.agent.getRtStatus());
+  }
 
   const op = method === 'POST' ? OPERATIONS[pathname] : undefined;
   if (op) {
     const key = idempotencyKey(req);
-    const outcome = await op.handle(o.agent, key, await readJson(req));
+    const outcome = await op.handle(o.agent, key, await readJson(req), locale);
     if (outcome.replay) res.setHeader('Idempotent-Replay', 'true');
     return sendJson(res, 200, outcome.result);
   }
@@ -278,15 +317,11 @@ async function route(
   if (match) {
     const key = decodeURIComponent(match[1]);
     if (!KEY_PATTERN.test(key))
-      throw new HttpError(
-        400,
-        'VALIDATION',
-        "Chiave dell'operazione non valida.",
-      );
+      throw new HttpError(400, 'VALIDATION', msg('http.operationKeyInvalid'));
     if (method === 'GET' && !match[2]) {
       const record = o.agent.operation(key);
       if (!record)
-        throw new HttpError(404, 'NOT_FOUND', 'Operazione non trovata.');
+        throw new HttpError(404, 'NOT_FOUND', msg('http.operationNotFound'));
       const { requestHash: _hash, ...visible } = record;
       return sendJson(res, 200, visible);
     }
@@ -299,7 +334,7 @@ async function route(
     }
   }
 
-  throw new HttpError(404, 'NOT_FOUND', 'Risorsa non trovata.');
+  throw new HttpError(404, 'NOT_FOUND', msg('http.resourceNotFound'));
 }
 
 function parseResolution(body: unknown): {
@@ -307,33 +342,36 @@ function parseResolution(body: unknown): {
   result?: Record<string, number | string>;
 } {
   if (typeof body !== 'object' || body === null || Array.isArray(body))
-    throw new ValidationError('Richiesta: atteso un oggetto.');
+    throw new ValidationError(
+      msg('validation.expectedObject', { what: msg('validation.request') }),
+    );
   const o = body as Record<string, unknown>;
   for (const k of Object.keys(o)) {
     if (k !== 'printed' && k !== 'result')
-      throw new ValidationError(`Richiesta: campo non previsto «${k}».`);
+      throw new ValidationError(
+        msg('validation.unknownField', {
+          what: msg('validation.request'),
+          field: k,
+        }),
+      );
   }
   if (typeof o.printed !== 'boolean')
-    throw new ValidationError('printed: serve true o false.');
+    throw new ValidationError(msg('validation.printedFlag'));
   if (!o.printed) {
     if (o.result !== undefined)
-      throw new ValidationError(
-        'result: non va indicato quando il documento non è stato emesso.',
-      );
+      throw new ValidationError(msg('validation.resultNotAllowed'));
     return { printed: false };
   }
   const r = o.result;
   if (typeof r !== 'object' || r === null || Array.isArray(r)) {
-    throw new ValidationError('result: indica i dati del documento emesso.');
+    throw new ValidationError(msg('validation.resultMissing'));
   }
   const entries = Object.entries(r as Record<string, unknown>);
   if (
     entries.length > 10 ||
     entries.some(([, v]) => typeof v !== 'number' && typeof v !== 'string')
   ) {
-    throw new ValidationError(
-      'result: ammessi al massimo 10 campi numerici o testuali.',
-    );
+    throw new ValidationError(msg('validation.resultFields'));
   }
   return {
     printed: true,
@@ -347,7 +385,7 @@ function idempotencyKey(req: http.IncomingMessage): string {
     throw new HttpError(
       400,
       'IDEMPOTENCY_KEY_REQUIRED',
-      "Serve l'intestazione Idempotency-Key (da 8 a 128 caratteri: lettere, cifre, . _ : -), per esempio l'id della vendita.",
+      msg('http.idempotencyKeyRequired'),
     );
   }
   return key;
@@ -359,7 +397,11 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
     if (size > MAX_BODY_BYTES)
-      throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'Richiesta troppo grande.');
+      throw new HttpError(
+        413,
+        'PAYLOAD_TOO_LARGE',
+        msg('http.payloadTooLarge'),
+      );
     chunks.push(chunk as Buffer);
   }
   if (size === 0) return undefined;
@@ -368,13 +410,13 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
     throw new HttpError(
       415,
       'UNSUPPORTED_MEDIA_TYPE',
-      'Il corpo deve essere application/json.',
+      msg('http.unsupportedMediaType'),
     );
   }
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
-    throw new HttpError(400, 'VALIDATION', 'Il corpo non è un JSON valido.');
+    throw new HttpError(400, 'VALIDATION', msg('http.invalidJson'));
   }
 }
 
@@ -405,12 +447,14 @@ function sendJson(
 
 function sendProblem(
   res: http.ServerResponse,
+  locale: Locale,
   status: number,
   code: string,
   detail: string,
   extra: Record<string, unknown> = {},
 ): void {
   res.statusCode = status;
+  res.setHeader('Content-Language', locale);
   res.setHeader('Content-Type', 'application/problem+json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(
@@ -429,21 +473,30 @@ function sendError(
   res: http.ServerResponse,
   e: unknown,
   logger: AgentLogger,
+  locale: Locale,
 ): void {
   if (e instanceof HttpError)
-    return sendProblem(res, e.status, e.code, e.message, e.extra);
+    return sendProblem(
+      res,
+      locale,
+      e.status,
+      e.code,
+      e.localize(locale),
+      e.extra,
+    );
   if (e instanceof ValidationError)
-    return sendProblem(res, 400, 'VALIDATION', e.message);
+    return sendProblem(res, locale, 400, 'VALIDATION', e.localize(locale));
   if (e instanceof ConfigError)
-    return sendProblem(res, 400, 'CONFIG', e.message);
+    return sendProblem(res, locale, 400, 'CONFIG', e.localize(locale));
   if (e instanceof OperationBlockedError) {
     return sendProblem(
       res,
+      locale,
       409,
       e.record.status === 'running'
         ? 'OPERATION_IN_PROGRESS'
         : 'OPERATION_OUTCOME_UNKNOWN',
-      e.message,
+      e.localize(locale),
       {
         operationStatus: e.record.status,
       },
@@ -452,16 +505,23 @@ function sendError(
   if (e instanceof JournalError) {
     const status =
       e.code === 'NOT_FOUND' ? 404 : e.code === 'KEY_REUSED' ? 422 : 409;
-    return sendProblem(res, status, e.code, e.message);
+    return sendProblem(res, locale, status, e.code, e.localize(locale));
   }
   if (e instanceof DriverError) {
     if (e.outcome === 'unknown')
       logger.warn('Esito ignoto', { code: e.code, error: e.message });
-    return sendProblem(res, STATUS_BY_CODE[e.code], e.code, e.message, {
-      outcome: e.outcome,
-      retryable: e.retryable,
-    });
+    return sendProblem(
+      res,
+      locale,
+      STATUS_BY_CODE[e.code],
+      e.code,
+      e.localize(locale),
+      {
+        outcome: e.outcome,
+        retryable: e.retryable,
+      },
+    );
   }
   logger.error('Errore imprevisto', { error: String(e) });
-  sendProblem(res, 500, 'INTERNAL', "Errore interno dell'agent.");
+  sendProblem(res, locale, 500, 'INTERNAL', t(locale, 'http.internal'));
 }

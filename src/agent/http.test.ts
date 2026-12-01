@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Agent } from './agent';
 import { DriverError } from './driver';
 import { startHttpServer, type AgentHttpServer } from './http';
+import { msg } from './i18n';
 import { OperationJournal } from './journal';
 import { DriverRegistry } from './registry';
 import { FakeDriver, fakeDescriptor, silentLogger, tempDir } from './testing';
@@ -43,7 +44,7 @@ beforeEach(async () => {
     await OperationJournal.open(path.join(dir, 'journal.jsonl')),
     silentLogger,
   );
-  await agent.configure('fake', { host: '10.0.0.5' });
+  await agent.configure('fake', { host: '192.168.1.50' });
   server = await startHttpServer({
     agent,
     settings: { port: 0, allowedOrigins: [ORIGIN], token: TOKEN },
@@ -442,7 +443,7 @@ describe('altre operazioni', () => {
     const r = await call('/receipt', { body: receipt, key: 'vendita-3001' });
     expect(r.status).toBe(503);
     expect(r.json.code).toBe('NOT_CONFIGURED');
-    await agent.configure('fake', { host: '10.0.0.5' });
+    await agent.configure('fake', { host: '192.168.1.50' });
     expect(
       (await call('/receipt', { body: receipt, key: 'vendita-3001' })).status,
     ).toBe(200);
@@ -478,5 +479,587 @@ describe('altre operazioni', () => {
       'non supportata',
     );
     expect((await call('/status')).json.state).toBe('ready');
+  });
+});
+
+describe('lingua dei messaggi (Accept-Language)', () => {
+  const unknownField = { sconosciuto: 1 };
+  const IT = 'Richiesta: campo non previsto «sconosciuto».';
+  const EN = 'Request: unexpected field «sconosciuto».';
+
+  async function detail(acceptLanguage?: string) {
+    const r = await call('/receipt', {
+      body: unknownField,
+      key: 'vendita-9001',
+      headers:
+        acceptLanguage === undefined
+          ? {}
+          : { 'Accept-Language': acceptLanguage },
+    });
+    expect(r.status).toBe(400);
+    expect(r.json.code).toBe('VALIDATION');
+    return r.json.detail as string;
+  }
+
+  it('senza intestazione: italiano', async () => {
+    expect(await detail()).toBe(IT);
+  });
+
+  it.each(['it', 'it-IT,it;q=0.9', 'fr', 'fr-FR,fr;q=0.9', '*', 'en;q=0'])(
+    '%s: italiano',
+    async (header) => {
+      expect(await detail(header)).toBe(IT);
+    },
+  );
+
+  it.each([
+    'en',
+    'EN',
+    'en-US',
+    'en-US,en;q=0.9',
+    'fr, en;q=0.8',
+    'en;q=0.9,it;q=0.5',
+  ])('%s: inglese', async (header) => {
+    expect(await detail(header)).toBe(EN);
+  });
+
+  it.each([
+    ';;;,,,',
+    'en;q=abc',
+    'en;q=9',
+    '<script>alert(1)</script>',
+    'x'.repeat(5000),
+    `en,${'x,'.repeat(2000)}`,
+  ])(
+    'intestazione malformata o enorme (%#): italiano, nessun errore',
+    async (header) => {
+      expect(await detail(header)).toBe(IT);
+    },
+  );
+
+  it('cambia solo detail: codice, stato e forma della risposta restano identici', async () => {
+    const it = await call('/receipt', {
+      body: unknownField,
+      key: 'vendita-9002',
+    });
+    const en = await call('/receipt', {
+      body: unknownField,
+      key: 'vendita-9002',
+      headers: { 'Accept-Language': 'en' },
+    });
+    expect(en.status).toBe(it.status);
+    expect({ ...en.json, detail: null }).toEqual({ ...it.json, detail: null });
+    expect(en.res.headers.get('content-type')).toBe(
+      it.res.headers.get('content-type'),
+    );
+    expect(it.res.headers.get('content-language')).toBe('it');
+    expect(en.res.headers.get('content-language')).toBe('en');
+  });
+
+  it('anche gli errori di accesso seguono la lingua (401, 403, 404, 415, 413)', async () => {
+    const en = { 'Accept-Language': 'en' };
+    expect(
+      (await call('/status', { token: null, headers: en })).json.detail,
+    ).toBe('Token missing or not valid.');
+    expect((await call('/status', { token: null })).json.detail).toBe(
+      'Token mancante o non valido.',
+    );
+    expect(
+      (
+        await call('/status', {
+          headers: { ...en, Origin: 'https://evil.example' },
+        })
+      ).json.detail,
+    ).toBe("Origin not authorized: add it in the agent's settings.");
+    expect((await call('/nulla', { headers: en })).json.detail).toBe(
+      'Resource not found.',
+    );
+    expect((await call('/nulla')).json.detail).toBe('Risorsa non trovata.');
+    expect(
+      (await call('/receipt', { body: '{', key: 'vendita-9003', headers: en }))
+        .json.detail,
+    ).toBe('The body is not valid JSON.');
+    const big = await call('/receipt', {
+      body: JSON.stringify({ x: 'a'.repeat(300 * 1024) }),
+      key: 'vendita-9004',
+      headers: en,
+    });
+    expect(big.status).toBe(413);
+    expect(big.json.detail).toBe('Request too large.');
+    expect(
+      (await call('/receipt', { body: receipt, headers: en })).json.detail,
+    ).toMatch(/^The Idempotency-Key header is required/);
+  });
+
+  it('errori del driver e della chiave riusata in inglese', async () => {
+    const en = { 'Accept-Language': 'en' };
+    await agent.configure(null, null);
+    const off = await call('/status', { headers: en });
+    expect(off.status).toBe(503);
+    expect(off.json).toMatchObject({
+      code: 'NOT_CONFIGURED',
+      detail: "No printer configured: open the agent's settings.",
+    });
+    await agent.configure('fake', { host: '192.168.1.50' });
+
+    expect(
+      (await call('/receipt', { body: receipt, key: 'vendita-9005' })).status,
+    ).toBe(200);
+    const reused = await call('/receipt', {
+      body: { ...receipt, footerLines: ['Grazie'] },
+      key: 'vendita-9005',
+      headers: en,
+    });
+    expect(reused.status).toBe(422);
+    expect(reused.json).toMatchObject({
+      code: 'KEY_REUSED',
+      detail:
+        'The idempotency key has already been used with different content.',
+    });
+  });
+
+  it('operazione in corso e esito ignoto: inglese su richiesta', async () => {
+    const en = { 'Accept-Language': 'en' };
+    driver.nextError = new Error('boom');
+    await call('/receipt', { body: receipt, key: 'vendita-9006' });
+    const blocked = await call('/receipt', {
+      body: receipt,
+      key: 'vendita-9006',
+      headers: en,
+    });
+    expect(blocked.json).toMatchObject({
+      code: 'OPERATION_OUTCOME_UNKNOWN',
+      operationStatus: 'unknown',
+    });
+    expect(blocked.json.detail).toMatch(
+      /^The outcome of the previous operation/,
+    );
+    const unresolved = await call('/operations/vendita-9006/resolve', {
+      body: { printed: 'si' },
+      headers: en,
+    });
+    expect(unresolved.json.detail).toBe('printed: true or false is required.');
+  });
+
+  it('la stessa chiave con lingue diverse è una sola emissione (journal intatto)', async () => {
+    const first = await call('/receipt', {
+      body: receipt,
+      key: 'vendita-9007',
+      headers: { 'Accept-Language': 'en' },
+    });
+    const second = await call('/receipt', {
+      body: receipt,
+      key: 'vendita-9007',
+      headers: { 'Accept-Language': 'it' },
+    });
+    const third = await call('/receipt', {
+      body: receipt,
+      key: 'vendita-9007',
+    });
+    expect(first.status).toBe(200);
+    expect(first.res.headers.get('idempotent-replay')).toBeNull();
+    expect(second.res.headers.get('idempotent-replay')).toBe('true');
+    expect(third.res.headers.get('idempotent-replay')).toBe('true');
+    expect(second.json).toEqual(first.json);
+    expect(third.json).toEqual(first.json);
+    expect(driver.printed).toHaveLength(1);
+  });
+
+  it('richieste concorrenti con la stessa chiave e lingue diverse: una sola emissione', async () => {
+    let release!: () => void;
+    driver.gate = new Promise<void>((r) => (release = r));
+    const a = call('/receipt', {
+      body: receipt,
+      key: 'vendita-9008',
+      headers: { 'Accept-Language': 'en' },
+    });
+    await vi.waitFor(() => expect(agent.activity().commandInFlight).toBe(true));
+    const b = await call('/receipt', { body: receipt, key: 'vendita-9008' });
+    expect(b.status).toBe(409);
+    expect(b.json.code).toBe('OPERATION_IN_PROGRESS');
+    expect(b.json.detail).toBe(
+      "Un'operazione con questa chiave è già in corso.",
+    );
+    release();
+    expect((await a).status).toBe(200);
+    expect(driver.printed).toHaveLength(1);
+  });
+
+  it('il journal conserva il messaggio in italiano, qualunque sia la lingua della richiesta', async () => {
+    driver.nextError = new DriverError(
+      'PAPER_OUT',
+      'not_sent',
+      msg('runtime.paperOut'),
+    );
+    const failed = await call('/receipt', {
+      body: receipt,
+      key: 'vendita-9009',
+      headers: { 'Accept-Language': 'en' },
+    });
+    expect(failed.json.detail).toBe('Out of paper: replace the roll.');
+    for (const lang of ['en', 'it']) {
+      const record = await call('/operations/vendita-9009', {
+        headers: { 'Accept-Language': lang },
+      });
+      expect(record.json.status).toBe('failed');
+      expect(record.json.error.message).toBe(
+        'Carta esaurita: sostituisci il rotolo.',
+      );
+    }
+    // la ripetizione dopo un errore non emesso funziona, in qualsiasi lingua
+    const retry = await call('/receipt', {
+      body: receipt,
+      key: 'vendita-9009',
+    });
+    expect(retry.status).toBe(200);
+    expect(driver.printed).toHaveLength(1);
+  });
+
+  it('un errore di driver con testo semplice (non traducibile) resta uguale in ogni lingua', async () => {
+    driver.nextError = new DriverError(
+      'REJECTED',
+      'rejected',
+      'Testo del driver.',
+    );
+    const r = await call('/receipt', {
+      body: receipt,
+      key: 'vendita-9010',
+      headers: { 'Accept-Language': 'en' },
+    });
+    expect(r.json.detail).toBe('Testo del driver.');
+  });
+});
+
+/** `fetch` non permette di cambiare `Host`: per il test del DNS rebinding si usa il client http di Node. */
+async function withHost(
+  method: string,
+  pathname: string,
+  host: string,
+  extra: Record<string, string> = {},
+): Promise<number> {
+  const { request } = await import('node:http');
+  return new Promise<number>((resolve, reject) => {
+    const req = request(
+      {
+        host: '127.0.0.1',
+        port: server.port,
+        method,
+        path: `/api/v1${pathname}`,
+        headers: { Host: host, Authorization: `Bearer ${TOKEN}`, ...extra },
+      },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+describe('POST /test-print', () => {
+  const print = (key: string | null = 'prova-0001', o: Options = {}) =>
+    call('/test-print', { method: 'POST', key, ...o });
+
+  it('stampa una volta, risponde con l’ora e registra l’operazione nel journal', async () => {
+    const r = await print();
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ printedAt: '2026-01-15T10:30:00.000Z' });
+    expect(driver.testPrints).toEqual([
+      { idempotencyKey: 'prova-0001', locale: 'it' },
+    ]);
+    const op = await call('/operations/prova-0001');
+    expect(op.json).toMatchObject({ kind: 'test-print', status: 'completed' });
+    // nessuna emissione fiscale
+    expect(driver.printed).toHaveLength(0);
+  });
+
+  it('corpo vuoto, {} e null sono equivalenti: stessa chiave = replay, una sola stampa', async () => {
+    const first = await print('prova-0002');
+    const second = await print('prova-0002', { body: {} });
+    const third = await print('prova-0002', { body: 'null' });
+    expect(second.res.headers.get('idempotent-replay')).toBe('true');
+    expect(third.res.headers.get('idempotent-replay')).toBe('true');
+    expect(second.json).toEqual(first.json);
+    expect(driver.testPrints).toHaveLength(1);
+  });
+
+  it('la lingua della richiesta è quella del testo stampato', async () => {
+    await print('prova-0003', { headers: { 'Accept-Language': 'en' } });
+    expect(driver.testPrints[0].locale).toBe('en');
+  });
+
+  it('senza Idempotency-Key o con una chiave non valida: 400', async () => {
+    for (const key of [
+      null,
+      '',
+      'corta',
+      'chiave con spazi',
+      'x'.repeat(129),
+    ]) {
+      const r = await print(key);
+      expect(r.status, String(key)).toBe(400);
+      expect(r.json.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
+    }
+    expect(driver.testPrints).toHaveLength(0);
+  });
+
+  it('corpo non vuoto, campi sconosciuti, tipi sbagliati: 400 e nessuna stampa', async () => {
+    for (const body of [
+      { copies: 3 },
+      { lines: ['x'] },
+      '[]',
+      '"testo"',
+      '42',
+      'true',
+    ]) {
+      const r = await print('prova-0004', { body });
+      expect(r.status, JSON.stringify(body)).toBe(400);
+      expect(r.json.code).toBe('VALIDATION');
+    }
+    expect(driver.testPrints).toHaveLength(0);
+  });
+
+  it('JSON malformato, tipo di contenuto sbagliato, corpo enorme', async () => {
+    expect((await print('prova-0005', { body: '{"a":' })).status).toBe(400);
+    const wrongType = await fetch(
+      `http://127.0.0.1:${server.port}/api/v1/test-print`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${TOKEN}`,
+          'Idempotency-Key': 'prova-0006',
+          'Content-Type': 'text/plain',
+        },
+        body: '{}',
+      },
+    );
+    expect(wrongType.status).toBe(415);
+    const huge = await print('prova-0007', {
+      body: JSON.stringify({ x: 'a'.repeat(300 * 1024) }),
+    });
+    expect(huge.status).toBe(413);
+    expect(driver.testPrints).toHaveLength(0);
+  });
+
+  it('senza token, con token sbagliato, da origine o Host non autorizzati: nessuna stampa', async () => {
+    expect((await print('prova-0008', { token: null })).status).toBe(401);
+    expect(
+      (await print('prova-0008', { token: 'sbagliato-sbagliato-sbagliato' }))
+        .status,
+    ).toBe(401);
+    const origin = await print('prova-0008', {
+      headers: { Origin: 'https://evil.example' },
+    });
+    expect(origin.status).toBe(403);
+    expect(origin.json.code).toBe('ORIGIN_NOT_ALLOWED');
+    expect(
+      await withHost('POST', '/test-print', 'attacker.example', {
+        'Idempotency-Key': 'prova-0008',
+      }),
+    ).toBe(403);
+    expect(driver.testPrints).toHaveLength(0);
+  });
+
+  it('richieste concorrenti con la stessa chiave: una stampa, l’altra è bloccata', async () => {
+    let release!: () => void;
+    driver.testPrintGate = new Promise<void>((r) => (release = r));
+    const a = print('prova-0009');
+    await vi.waitFor(() => expect(agent.activity().commandInFlight).toBe(true));
+    const b = await print('prova-0009');
+    expect(b.status).toBe(409);
+    expect(b.json.code).toBe('OPERATION_IN_PROGRESS');
+    release();
+    expect((await a).status).toBe(200);
+    expect(driver.testPrints).toHaveLength(1);
+  });
+
+  it('chiavi diverse in parallelo: una alla volta sul registratore, due stampe', async () => {
+    const results = await Promise.all([
+      print('prova-0010'),
+      print('prova-0011'),
+    ]);
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    expect(driver.testPrints).toHaveLength(2);
+  });
+
+  it('si mette in coda dietro a uno scontrino in corso (stesso mutex)', async () => {
+    let release!: () => void;
+    driver.gate = new Promise<void>((r) => (release = r));
+    const sale = call('/receipt', { body: receipt, key: 'vendita-5001' });
+    await vi.waitFor(() => expect(agent.activity().commandInFlight).toBe(true));
+    let done = false;
+    const test = print('prova-0012').then((r) => ((done = true), r));
+    await vi.waitFor(async () =>
+      expect((await call('/operations/prova-0012')).json.status).toBe(
+        'running',
+      ),
+    );
+    expect(done).toBe(false);
+    release();
+    expect((await sale).status).toBe(200);
+    expect((await test).status).toBe(200);
+  });
+
+  it('riutilizzare la chiave di un altro tipo di operazione: 422', async () => {
+    await call('/receipt', { body: receipt, key: 'vendita-5002' });
+    const r = await print('vendita-5002');
+    expect(r.status).toBe(422);
+    expect(r.json.code).toBe('KEY_REUSED');
+    expect(driver.testPrints).toHaveLength(0);
+  });
+
+  it('errore del driver classificato: la chiave si può riprovare; esito ignoto: resta da riconciliare', async () => {
+    driver.nextError = new DriverError(
+      'PAPER_OUT',
+      'rejected',
+      'Carta esaurita.',
+    );
+    const failed = await print('prova-0013');
+    expect(failed.status).toBe(409);
+    expect(failed.json).toMatchObject({ code: 'PAPER_OUT', retryable: false });
+    expect((await print('prova-0013')).status).toBe(200);
+
+    driver.nextError = new DriverError('UNKNOWN_OUTCOME', 'unknown', 'Non so.');
+    expect((await print('prova-0014')).status).toBe(409);
+    const again = await print('prova-0014');
+    expect(again.json.code).toBe('OPERATION_OUTCOME_UNKNOWN');
+    expect(driver.testPrints).toHaveLength(1);
+  });
+
+  it('un errore non classificato del driver è un esito ignoto', async () => {
+    driver.nextError = new Error('boom');
+    const r = await print('prova-0015');
+    expect(r.json).toMatchObject({
+      code: 'UNKNOWN_OUTCOME',
+      outcome: 'unknown',
+    });
+    expect((await print('prova-0015')).json.code).toBe(
+      'OPERATION_OUTCOME_UNKNOWN',
+    );
+  });
+
+  it('driver senza la capacità: 501 UNSUPPORTED, nulla stampato, chiave riutilizzabile', async () => {
+    driver.capabilities.testPrint = false;
+    const r = await print('prova-0016', {
+      headers: { 'Accept-Language': 'en' },
+    });
+    expect(r.status).toBe(501);
+    expect(r.json.code).toBe('UNSUPPORTED');
+    expect(r.json.detail).toBe('This printer does not support the test print.');
+    expect(driver.testPrints).toHaveLength(0);
+    driver.capabilities.testPrint = true;
+    expect((await print('prova-0016')).status).toBe(200);
+  });
+
+  it('senza stampante configurata: 503 NOT_CONFIGURED', async () => {
+    await agent.configure(null, null);
+    const r = await print('prova-0017');
+    expect(r.status).toBe(503);
+    expect(r.json.code).toBe('NOT_CONFIGURED');
+  });
+
+  it('/info elenca le nuove capacità', async () => {
+    expect((await call('/info')).json.capabilities).toMatchObject({
+      testPrint: true,
+      rtStatus: true,
+    });
+  });
+});
+
+describe('GET /rt-status', () => {
+  it('risponde con lo stato letto dal driver', async () => {
+    const r = await call('/rt-status');
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ state: 'ready', ...driver.rtStatus });
+    expect(r.json.serialNumber).toBe('99IEB000000');
+  });
+
+  it('richiede il token, l’origine e l’Host giusti', async () => {
+    expect((await call('/rt-status', { token: null })).status).toBe(401);
+    expect(
+      (
+        await call('/rt-status', {
+          headers: { Origin: 'https://evil.example' },
+        })
+      ).status,
+    ).toBe(403);
+    expect(await withHost('GET', '/rt-status', 'attacker.example')).toBe(403);
+    expect(driver.rtStatusReads).toBe(0);
+  });
+
+  it('con il registratore al lavoro: busy senza mettersi in coda, senza dati e senza leggere', async () => {
+    let release!: () => void;
+    driver.gate = new Promise<void>((r) => (release = r));
+    const printing = call('/receipt', { body: receipt, key: 'vendita-6001' });
+    await vi.waitFor(() => expect(agent.activity().commandInFlight).toBe(true));
+    const r = await call('/rt-status');
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({
+      state: 'busy',
+      isRT: null,
+      inService: null,
+      trainingMode: null,
+      serialNumber: null,
+      inServiceSince: null,
+      journal: { usedPercent: null, nearEnd: null, full: null },
+      transmission: null,
+    });
+    expect(driver.rtStatusReads).toBe(0);
+    release();
+    await printing;
+  });
+
+  it('stampante spenta: state offline come /status, senza dati', async () => {
+    driver.failConnect = true;
+    const r = await call('/rt-status');
+    expect(r.status).toBe(200);
+    expect(r.json.state).toBe('offline');
+    expect(r.json.serialNumber).toBeNull();
+    expect((await call('/status')).json.state).toBe('offline');
+  });
+
+  it('errore del driver non di collegamento: lo stesso errore dell’API', async () => {
+    driver.nextError = new DriverError('REJECTED', 'rejected', 'No.');
+    expect((await call('/rt-status')).status).toBe(422);
+  });
+
+  it('driver senza la capacità: 501', async () => {
+    driver.capabilities.rtStatus = false;
+    const r = await call('/rt-status', {
+      headers: { 'Accept-Language': 'en' },
+    });
+    expect(r.status).toBe(501);
+    expect(r.json.detail).toBe(
+      'This printer does not support reading the recorder status.',
+    );
+  });
+
+  it('senza stampante configurata: 503', async () => {
+    await agent.configure(null, null);
+    expect((await call('/rt-status')).status).toBe(503);
+  });
+
+  it('non accetta POST e non legge nulla dal corpo', async () => {
+    expect(
+      (await call('/rt-status', { method: 'POST', body: {} })).status,
+    ).toBe(404);
+  });
+});
+
+describe('/status: giornale', () => {
+  it('riporta i campi aggiuntivi del giornale se il driver li dà', async () => {
+    driver.status = {
+      state: 'ready',
+      paperNearEnd: false,
+      journalNearEnd: true,
+      journalFull: false,
+    };
+    expect((await call('/status')).json).toEqual({
+      state: 'ready',
+      paperNearEnd: false,
+      journalNearEnd: true,
+      journalFull: false,
+    });
   });
 });

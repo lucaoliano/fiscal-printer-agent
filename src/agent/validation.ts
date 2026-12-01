@@ -7,14 +7,19 @@ import type {
   RefundRequest,
   VoidRequest,
 } from './driver';
+import { LocalizedError, msg, type MessageRef, type Param } from './i18n';
 
 /** Dati non validi: il messaggio è per chi ha costruito la richiesta e dice cosa correggere. */
-export class ValidationError extends Error {
-  constructor(message: string) {
+export class ValidationError extends LocalizedError {
+  constructor(message: string | MessageRef) {
     super(message);
     this.name = 'ValidationError';
   }
 }
+
+/** Nome del campo nei messaggi: un testo (`lines[0]`) o un messaggio traducibile (la radice della richiesta). */
+type What = Param;
+const REQUEST: What = msg('validation.request');
 
 const MAX_LINES = 200;
 const MAX_PAYMENTS = 8;
@@ -25,17 +30,19 @@ const PAYMENT_METHODS: readonly PaymentMethod[] = ['cash', 'card', 'other'];
 
 type Obj = Record<string, unknown>;
 
-function obj(value: unknown, what: string): Obj {
+function obj(value: unknown, what: What): Obj {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new ValidationError(`${what}: atteso un oggetto.`);
+    throw new ValidationError(msg('validation.expectedObject', { what }));
   }
   return value as Obj;
 }
 
-function noUnknownKeys(o: Obj, allowed: readonly string[], what: string): void {
+function noUnknownKeys(o: Obj, allowed: readonly string[], what: What): void {
   for (const k of Object.keys(o)) {
     if (!allowed.includes(k))
-      throw new ValidationError(`${what}: campo non previsto «${k}».`);
+      throw new ValidationError(
+        msg('validation.unknownField', { what, field: k }),
+      );
   }
 }
 
@@ -47,7 +54,7 @@ function cents(value: unknown, what: string, min = 0): number {
     value > MAX_AMOUNT_CENTS
   ) {
     throw new ValidationError(
-      `${what}: serve un importo intero in centesimi tra ${min} e ${MAX_AMOUNT_CENTS}.`,
+      msg('validation.amount', { what, min, max: MAX_AMOUNT_CENTS }),
     );
   }
   return value;
@@ -55,15 +62,17 @@ function cents(value: unknown, what: string, min = 0): number {
 
 function text(value: unknown, what: string, maxLength = MAX_TEXT): string {
   if (typeof value !== 'string')
-    throw new ValidationError(`${what}: atteso un testo.`);
+    throw new ValidationError(msg('validation.expectedText', { what }));
   const t = value.trim();
   if (t.length === 0 || t.length > maxLength) {
-    throw new ValidationError(`${what}: da 1 a ${maxLength} caratteri.`);
+    throw new ValidationError(
+      msg('validation.textLength', { what, max: maxLength }),
+    );
   }
   // I caratteri di controllo rompono il protocollo dei registratori (STX, ETX, ESC...).
   // oxlint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(t))
-    throw new ValidationError(`${what}: contiene caratteri non stampabili.`);
+    throw new ValidationError(msg('validation.controlChars', { what }));
   return t;
 }
 
@@ -74,7 +83,9 @@ function array(
   max: number,
 ): unknown[] {
   if (!Array.isArray(value) || value.length < min || value.length > max) {
-    throw new ValidationError(`${what}: servono da ${min} a ${max} elementi.`);
+    throw new ValidationError(
+      msg('validation.arrayLength', { what, min, max }),
+    );
   }
   return value;
 }
@@ -95,9 +106,7 @@ function line(value: unknown, i: number): ReceiptLine {
     quantity > MAX_QUANTITY ||
     Math.round(quantity * 1000) / 1000 !== quantity
   ) {
-    throw new ValidationError(
-      `${what}.quantity: serve una quantità maggiore di zero, con al massimo 3 decimali.`,
-    );
+    throw new ValidationError(msg('validation.quantity', { what }));
   }
   const vat = o.vatRatePercent;
   if (
@@ -107,9 +116,7 @@ function line(value: unknown, i: number): ReceiptLine {
     vat > 100 ||
     Math.round(vat * 100) / 100 !== vat
   ) {
-    throw new ValidationError(
-      `${what}.vatRatePercent: serve un'aliquota tra 0 e 100, con al massimo 2 decimali.`,
-    );
+    throw new ValidationError(msg('validation.vatRate', { what }));
   }
   return {
     description: text(o.description, `${what}.description`),
@@ -133,7 +140,7 @@ function lines(value: unknown): ReceiptLine[] {
   const total = totalCents(parsed);
   if (total < 1 || total > MAX_AMOUNT_CENTS) {
     throw new ValidationError(
-      `Totale non valido: serve un importo tra 1 e ${MAX_AMOUNT_CENTS} centesimi.`,
+      msg('validation.total', { max: MAX_AMOUNT_CENTS }),
     );
   }
   return parsed;
@@ -148,7 +155,10 @@ function payment(value: unknown, i: number): ReceiptPayment {
     !PAYMENT_METHODS.includes(o.method as PaymentMethod)
   ) {
     throw new ValidationError(
-      `${what}.method: usa ${PAYMENT_METHODS.join(', ')}.`,
+      msg('validation.paymentMethod', {
+        what,
+        methods: PAYMENT_METHODS.join(', '),
+      }),
     );
   }
   return {
@@ -179,29 +189,23 @@ export function orderPayments(
     .reduce((s, p) => s + p.amountCents, 0);
   const paid = beforeLast + last.amountCents;
   if (paid < total) {
-    throw new ValidationError(
-      `I pagamenti (${paid}) non coprono il totale (${total}) in centesimi.`,
-    );
+    throw new ValidationError(msg('validation.paymentsShort', { paid, total }));
   }
   if (beforeLast >= total) {
-    throw new ValidationError(
-      'Un pagamento è superfluo: i pagamenti precedenti coprono già il totale.',
-    );
+    throw new ValidationError(msg('validation.paymentSuperfluous'));
   }
   if (paid > total && last.method !== 'cash') {
-    throw new ValidationError(
-      "L'eccedenza sul totale può essere solo resto di un pagamento in contanti.",
-    );
+    throw new ValidationError(msg('validation.changeOnlyCash'));
   }
   return ordered;
 }
 
 export function parseReceiptRequest(body: unknown): ReceiptRequest {
-  const o = obj(body, 'Richiesta');
+  const o = obj(body, REQUEST);
   noUnknownKeys(
     o,
     ['lines', 'payments', 'lotteryCode', 'fiscalCode', 'footerLines'],
-    'Richiesta',
+    REQUEST,
   );
   const parsedLines = lines(o.lines);
   const payments = array(o.payments, 'payments', 1, MAX_PAYMENTS).map(payment);
@@ -215,9 +219,7 @@ export function parseReceiptRequest(body: unknown): ReceiptRequest {
       typeof o.lotteryCode !== 'string' ||
       !/^[A-Z0-9]{8}$/.test(o.lotteryCode)
     ) {
-      throw new ValidationError(
-        'lotteryCode: servono 8 caratteri alfanumerici maiuscoli.',
-      );
+      throw new ValidationError(msg('validation.lotteryCode'));
     }
     request.lotteryCode = o.lotteryCode;
   }
@@ -226,9 +228,7 @@ export function parseReceiptRequest(body: unknown): ReceiptRequest {
       typeof o.fiscalCode !== 'string' ||
       !/^[A-Z0-9]{16}$/.test(o.fiscalCode)
     ) {
-      throw new ValidationError(
-        'fiscalCode: servono 16 caratteri alfanumerici maiuscoli.',
-      );
+      throw new ValidationError(msg('validation.fiscalCode'));
     }
     request.fiscalCode = o.fiscalCode;
   }
@@ -254,9 +254,7 @@ function reference(value: unknown): DocumentReference {
       v < 1 ||
       v > 99_999_999
     ) {
-      throw new ValidationError(
-        `reference.${what}: serve un numero intero positivo.`,
-      );
+      throw new ValidationError(msg('validation.referenceInt', { what }));
     }
     return v;
   };
@@ -265,17 +263,13 @@ function reference(value: unknown): DocumentReference {
     !/^\d{4}-\d{2}-\d{2}$/.test(o.date) ||
     Number.isNaN(Date.parse(o.date))
   ) {
-    throw new ValidationError(
-      'reference.date: serve una data nel formato AAAA-MM-GG.',
-    );
+    throw new ValidationError(msg('validation.referenceDate'));
   }
   if (
     typeof o.deviceSerial !== 'string' ||
     !/^[A-Za-z0-9]{1,16}$/.test(o.deviceSerial)
   ) {
-    throw new ValidationError(
-      'reference.deviceSerial: serve la matricola del registratore (lettere e cifre).',
-    );
+    throw new ValidationError(msg('validation.referenceSerial'));
   }
   return {
     zReportNumber: int(o.zReportNumber, 'zReportNumber'),
@@ -286,20 +280,20 @@ function reference(value: unknown): DocumentReference {
 }
 
 export function parseRefundRequest(body: unknown): RefundRequest {
-  const o = obj(body, 'Richiesta');
-  noUnknownKeys(o, ['reference', 'lines'], 'Richiesta');
+  const o = obj(body, REQUEST);
+  noUnknownKeys(o, ['reference', 'lines'], REQUEST);
   return { reference: reference(o.reference), lines: lines(o.lines) };
 }
 
 export function parseVoidRequest(body: unknown): VoidRequest {
-  const o = obj(body, 'Richiesta');
-  noUnknownKeys(o, ['reference'], 'Richiesta');
+  const o = obj(body, REQUEST);
+  noUnknownKeys(o, ['reference'], REQUEST);
   return { reference: reference(o.reference) };
 }
 
 export function parseEmptyRequest(body: unknown): null {
   if (body === undefined || body === null) return null;
-  const o = obj(body, 'Richiesta');
-  noUnknownKeys(o, [], 'Richiesta');
+  const o = obj(body, REQUEST);
+  noUnknownKeys(o, [], REQUEST);
   return null;
 }

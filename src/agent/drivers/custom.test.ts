@@ -5,13 +5,19 @@ import {
   MockTransport,
 } from '@lucaoliano/custom-fiscal-printer';
 import { describe, expect, it } from 'vitest';
-import { DriverError, type ReceiptRequest } from '../driver';
+import { ConfigError, DriverError, type ReceiptRequest } from '../driver';
 import { silentLogger } from '../testing';
 import {
   CustomDriver,
   createCustomDescriptor,
   mapCustomError,
+  parsePercent,
+  parseSerial,
+  parseServiceDate,
+  parseTransmission,
+  testPrintLines,
   toDdMmYy,
+  wrapAscii,
   type CustomDriverConfig,
 } from './custom';
 
@@ -46,7 +52,7 @@ class ScriptedTransport extends MockTransport {
   }
 }
 
-const tcp = { kind: 'tcp', host: '10.0.0.5', port: 9100 } as const;
+const tcp = { kind: 'tcp', host: '192.168.1.50', port: 9100 } as const;
 const config: CustomDriverConfig = {
   connection: tcp,
   protocol: 'custom',
@@ -228,7 +234,22 @@ describe('CustomDriver, altre operazioni', () => {
     expect(await d.getStatus()).toEqual({
       state: 'paper_out',
       paperNearEnd: false,
+      journalNearEnd: false,
+      journalFull: false,
     });
+  });
+
+  it('stato: giornale elettronico in esaurimento o esaurito', async () => {
+    const near = driverWith(new ScriptedTransport({ '1109': '00001' }));
+    await near.connect();
+    expect(await near.getStatus()).toMatchObject({
+      state: 'ready',
+      journalNearEnd: true,
+      journalFull: false,
+    });
+    const full = driverWith(new ScriptedTransport({ '1109': '00010' }));
+    await full.connect();
+    expect(await full.getStatus()).toMatchObject({ journalFull: true });
   });
 
   it('reso: apre il documento sul riferimento, registra gli articoli resi e chiude senza incasso', async () => {
@@ -387,6 +408,36 @@ describe('mapCustomError', () => {
 describe('configurazione', () => {
   const d = createCustomDescriptor();
 
+  it('campi del modulo e errori di configurazione nelle due lingue', () => {
+    const it = d.fields('it');
+    const en = d.fields('en');
+    expect(en.map((f) => f.key)).toEqual(it.map((f) => f.key));
+    expect(it[0].label).toBe('Collegamento');
+    expect(en[0].label).toBe('Connection');
+    expect(en.find((f) => f.key === 'protocol')?.hint).toMatch(
+      /programming menu/,
+    );
+    for (const locale of ['it', 'en'] as const) {
+      for (const f of d.fields(locale)) {
+        expect(f.label).not.toBe('');
+        for (const o of f.options ?? []) expect(o.label).not.toBe('');
+      }
+    }
+    let error: unknown;
+    try {
+      d.parseConfig({ host: 'http://x' });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(ConfigError);
+    expect((error as ConfigError).message).toMatch(
+      /^Indirizzo della stampante non valido/,
+    );
+    expect((error as ConfigError).localize('en')).toMatch(
+      /^Invalid printer address/,
+    );
+  });
+
   it('valori di default e campi opzionali', () => {
     expect(d.parseConfig({ host: '192.168.1.50' })).toEqual({
       connection: { kind: 'tcp', host: '192.168.1.50', port: 9100 },
@@ -475,5 +526,362 @@ describe('configurazione', () => {
 
   it('data del documento nel formato del registratore', () => {
     expect(toDdMmYy('2026-11-19')).toBe('191126');
+  });
+});
+
+/** Testo delle righe `4003`: dopo il comando e il passo (1 cifra) viene la descrizione dinamica. */
+function printedTexts(t: ScriptedTransport): string[] {
+  return t.commands.filter((c) => c.startsWith('4003')).map((c) => c.slice(7));
+}
+
+describe('CustomDriver.testPrint', () => {
+  const at = new Date(2026, 0, 15, 9, 5);
+  const testCtx = (locale: 'it' | 'en' = 'it') => ({
+    idempotencyKey: 'k-1',
+    locale,
+  });
+  const driverAt = (t: ScriptedTransport) =>
+    new CustomDriver(
+      config,
+      silentLogger,
+      () =>
+        new CustomFiscalPrinter(t, {
+          statusPolling: false,
+          autoIdentify: false,
+          pendingOperationDelayMs: 0,
+          headerLineDelayMs: 0,
+        }),
+      () => at,
+    );
+
+  it('apre un documento non fiscale, stampa testi fissi e lo chiude: nessun comando fiscale', async () => {
+    const t = new ScriptedTransport();
+    const d = driverAt(t);
+    await d.connect();
+    const result = await d.testPrint(testCtx());
+    expect(result).toEqual({ printedAt: at.toISOString() });
+
+    const begin = t.commands.indexOf('40011');
+    const end = t.commands.lastIndexOf('4004');
+    const lines = t.commands.flatMap((c, i) =>
+      c.startsWith('4003') ? [i] : [],
+    );
+    expect(begin).toBeGreaterThanOrEqual(0);
+    expect(lines.length).toBeGreaterThanOrEqual(4);
+    expect(lines.every((i) => i > begin && i < end)).toBe(true);
+    const text = printedTexts(t).join('\n');
+    expect(text.replace(/\n/g, ' ')).toContain(
+      'DOCUMENTO NON FISCALE - STAMPA DI PROVA',
+    );
+    expect(text).toContain('15/01/2026 09:05');
+    expect(printedTexts(t).every((l) => l.length <= 32)).toBe(true);
+    // niente vendite, pagamenti, chiusure o report
+    expect(
+      t.commands.filter((c) => /^(3301|3004|3007|3011|2002|2001|2003)/.test(c)),
+    ).toEqual([]);
+  });
+
+  it('in inglese i testi sono in inglese', async () => {
+    const t = new ScriptedTransport();
+    const d = driverAt(t);
+    await d.connect();
+    await d.testPrint(testCtx('en'));
+    expect(printedTexts(t).join(' ')).toContain(
+      'NON-FISCAL DOCUMENT - TEST PRINT',
+    );
+  });
+
+  it('una riga rifiutata dopo l’apertura: documento chiuso, errore classificato, mai esito ignoto', async () => {
+    const t = new ScriptedTransport({ '4003': { error: 9 } });
+    const d = driverAt(t);
+    await d.connect();
+    await expect(d.testPrint(testCtx())).rejects.toMatchObject({
+      code: 'REJECTED',
+      outcome: 'rejected',
+    });
+    expect(t.commands.at(-1)).toBe('4004');
+  });
+
+  it('collegamento caduto a metà: OFFLINE non partito, chiusura tentata, e il comando dopo parte da un reset', async () => {
+    const t = new ScriptedTransport();
+    const d = driverAt(t);
+    await d.connect();
+    t.failRead = (cmd) =>
+      cmd.startsWith('4003')
+        ? Object.assign(new CustomTimeoutError('t', 10, cmd), { sent: true })
+        : null;
+    await expect(d.testPrint(testCtx())).rejects.toMatchObject({
+      code: 'OFFLINE',
+      outcome: 'not_sent',
+    });
+    expect(t.commands).toContain('4004');
+    t.failRead = null;
+    t.commands.length = 0;
+    await d.printXReport(ctx);
+    // prima di un documento si rilegge lo stato della stampante
+    expect(t.commands).toContain('71020');
+  });
+
+  it('un documento non fiscale rimasto aperto non blocca la vendita successiva', async () => {
+    const t = new ScriptedTransport();
+    const d = driverAt(t);
+    await d.connect();
+    // `4004` non arriva: il documento resta aperto nella libreria
+    t.failRead = (cmd) =>
+      cmd === '4004'
+        ? Object.assign(new CustomTimeoutError('t', 10, cmd), { sent: false })
+        : null;
+    await expect(d.testPrint(testCtx())).rejects.toMatchObject({
+      outcome: 'not_sent',
+    });
+    t.failRead = null;
+    await expect(d.printReceipt(receipt, ctx)).resolves.toMatchObject({
+      totalCents: 13000,
+    });
+  });
+});
+
+describe('testo della stampa di prova', () => {
+  const at = new Date(2026, 11, 3, 18, 30);
+
+  it.each([22, 30, 44])(
+    'nessuna riga supera %i colonne, in entrambe le lingue',
+    (width) => {
+      for (const locale of ['it', 'en'] as const) {
+        for (const line of testPrintLines(locale, at, width))
+          expect(line.length).toBeLessThanOrEqual(width);
+      }
+    },
+  );
+
+  it('solo ASCII stampabile', () => {
+    for (const locale of ['it', 'en'] as const)
+      expect(testPrintLines(locale, at, 44).join('')).toMatch(/^[\x20-\x7e]+$/);
+  });
+
+  it('wrapAscii: a capo sulle parole, parole lunghe spezzate, accenti e trattini tolti', () => {
+    expect(wrapAscii('uno due tre', 7)).toEqual(['uno due', 'tre']);
+    expect(wrapAscii('abcdefghij', 4)).toEqual(['abcd', 'efgh', 'ij']);
+    expect(wrapAscii('Perché – così\u0007', 44)).toEqual(['Perche - cosi?']);
+    expect(wrapAscii('   ', 10)).toEqual([]);
+  });
+});
+
+/** Risposta `1511`: [0] RT, [1..12) matricola, [12..22) matr. 83, [25] in servizio, [26..32) data, [33] addestramento. */
+function rtAnswer(o: {
+  serial?: string;
+  inService?: boolean;
+  training?: boolean;
+  date?: string;
+}): string {
+  const chars = '0'.repeat(37).split('');
+  const put = (at: number, text: string) =>
+    text.split('').forEach((c, i) => (chars[at + i] = c));
+  put(1, (o.serial ?? '99IEB000000').padEnd(11, ' '));
+  chars[25] = o.inService === false ? '0' : '1';
+  put(26, (o.date ?? '150324').padEnd(6, ' '));
+  chars[33] = o.training ? '1' : '0';
+  return chars.join('');
+}
+
+describe('CustomDriver.getRtStatus', () => {
+  const answers = {
+    '1511': rtAnswer({}),
+    '1109': '00001', // giornale quasi esaurito
+    '8008': '42.5',
+    '1510': `1${'INVIO CORRISPETTIVI'.padEnd(20)}000200000`,
+  };
+
+  it('legge identità, giornale e ultimo invio', async () => {
+    const d = driverWith(new ScriptedTransport(answers));
+    await d.connect();
+    expect(await d.getRtStatus()).toEqual({
+      isRT: true,
+      inService: true,
+      trainingMode: false,
+      serialNumber: '99IEB000000',
+      inServiceSince: '2024-03-15',
+      journal: { usedPercent: 42.5, nearEnd: true, full: false },
+      transmission: {
+        ok: true,
+        errorCodes: { application: '000', http: '200', xml: '000' },
+      },
+    });
+  });
+
+  it('addestramento attivo e non in servizio sono riportati così come sono', async () => {
+    const d = driverWith(
+      new ScriptedTransport({
+        ...answers,
+        '1511': rtAnswer({ inService: false, training: true }),
+      }),
+    );
+    await d.connect();
+    expect(await d.getRtStatus()).toMatchObject({
+      inService: false,
+      trainingMode: true,
+    });
+  });
+
+  it('una lettura che fallisce dà null solo per la sua parte', async () => {
+    const d = driverWith(
+      new ScriptedTransport({
+        ...answers,
+        '8008': { error: 9 },
+        '1510': { error: 9 },
+      }),
+    );
+    await d.connect();
+    const s = await d.getRtStatus();
+    expect(s.journal).toEqual({
+      usedPercent: null,
+      nearEnd: true,
+      full: false,
+    });
+    expect(s.transmission).toBeNull();
+    expect(s.serialNumber).toBe('99IEB000000');
+  });
+
+  it('valori strani della libreria: vuoti, data impossibile, matricola con simboli', async () => {
+    const d = driverWith(
+      new ScriptedTransport({
+        ...answers,
+        '1511': rtAnswer({ serial: 'AB-12 <x>', date: '310224' }),
+        '1510': '',
+      }),
+    );
+    await d.connect();
+    const s = await d.getRtStatus();
+    expect(s.serialNumber).toBeNull();
+    expect(s.inServiceSince).toBeNull();
+    expect(s.transmission).toBeNull();
+  });
+
+  it('risposta 1511 vuota: non è un RT, nessun dato inventato', async () => {
+    const d = driverWith(
+      new ScriptedTransport({ ...answers, '1511': { error: 5 } }),
+    );
+    await d.connect();
+    expect(await d.getRtStatus()).toMatchObject({
+      isRT: false,
+      inService: false,
+      trainingMode: false,
+      serialNumber: null,
+      inServiceSince: null,
+    });
+  });
+
+  it('collegamento caduto: la prima lettura fallita ferma le altre e, senza dati, lancia OFFLINE', async () => {
+    const t = new ScriptedTransport(answers);
+    const d = driverWith(t);
+    await d.connect();
+    t.failRead = () => new CustomTimeoutError('t', 10, 'x');
+    await expect(d.getRtStatus()).rejects.toMatchObject({
+      code: 'OFFLINE',
+      outcome: 'not_sent',
+    });
+    expect(t.commands.filter((c) => c === '1511')).toHaveLength(1);
+    expect(t.commands).not.toContain('8008');
+  });
+
+  it('collegamento caduto a metà: si restituisce ciò che era stato letto', async () => {
+    const t = new ScriptedTransport(answers);
+    const d = driverWith(t);
+    await d.connect();
+    t.failRead = (cmd) =>
+      cmd === '8008' ? new CustomTimeoutError('t', 10, cmd) : null;
+    const s = await d.getRtStatus();
+    expect(s.serialNumber).toBe('99IEB000000');
+    expect(s.journal.usedPercent).toBeNull();
+    expect(s.transmission).toBeNull();
+  });
+
+  it('la matricola non finisce nel log', async () => {
+    const warnings: unknown[] = [];
+    const t = new ScriptedTransport({ ...answers, '1510': { error: 9 } });
+    const d = new CustomDriver(
+      config,
+      { ...silentLogger, warn: (m, meta) => warnings.push([m, meta]) },
+      () =>
+        new CustomFiscalPrinter(t, {
+          statusPolling: false,
+          autoIdentify: false,
+        }),
+    );
+    await d.connect();
+    await d.getRtStatus();
+    expect(JSON.stringify(warnings)).not.toContain('99IEB000000');
+  });
+});
+
+describe('lettura dei valori del registratore', () => {
+  it('parseServiceDate', () => {
+    expect(parseServiceDate('150324')).toBe('2024-03-15');
+    expect(parseServiceDate(' 290224 ')).toBe('2024-02-29');
+    for (const bad of [
+      '',
+      '      ',
+      '000000',
+      '310224',
+      '290225',
+      '1503',
+      '15032024',
+      'ab0324',
+      null,
+      undefined,
+      150324,
+    ])
+      expect(parseServiceDate(bad), String(bad)).toBeNull();
+  });
+
+  it('parsePercent', () => {
+    expect(parsePercent(42.54)).toBe(42.5);
+    expect(parsePercent(0)).toBe(0);
+    expect(parsePercent(100)).toBe(100);
+    for (const bad of [Number.NaN, Infinity, -1, 100.5, '42', null, undefined])
+      expect(parsePercent(bad), String(bad)).toBeNull();
+  });
+
+  it('parseSerial', () => {
+    expect(parseSerial(' 99IEB000000 ')).toBe('99IEB000000');
+    for (const bad of ['', '   ', 'AB 12', 'x'.repeat(17), '<script>', null, 5])
+      expect(parseSerial(bad), String(bad)).toBeNull();
+  });
+
+  it('parseTransmission', () => {
+    const ok = {
+      commandStatus: '1',
+      applError: '000',
+      httpError: '200',
+      xmlError: '000',
+    };
+    expect(parseTransmission(ok)).toMatchObject({ ok: true });
+    expect(parseTransmission({ ...ok, httpError: '503' })).toMatchObject({
+      ok: false,
+    });
+    expect(parseTransmission({ ...ok, applError: '017' })).toMatchObject({
+      ok: false,
+    });
+    expect(parseTransmission({ ...ok, xmlError: '002' })).toMatchObject({
+      ok: false,
+    });
+    // stato del comando non riconosciuto e nessun errore: non si dice né sì né no
+    expect(parseTransmission({ ...ok, commandStatus: '7' })).toMatchObject({
+      ok: null,
+    });
+    // risposta vuota o con testo non interpretabile: non disponibile
+    expect(
+      parseTransmission({
+        commandStatus: '',
+        applError: '',
+        httpError: '',
+        xmlError: '',
+      }),
+    ).toBeNull();
+    expect(parseTransmission({})).toBeNull();
+    expect(
+      parseTransmission({ ...ok, applError: '<b>!!', httpError: 5 })
+        ?.errorCodes,
+    ).toEqual({ application: null, http: null, xml: '000' });
   });
 });

@@ -2,13 +2,15 @@ import { createHash } from 'node:crypto';
 import { mkdir, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { DriverErrorCode, DriverOutcome } from './driver';
+import { LocalizedError, msg, type MessageRef } from './i18n';
 
 export type OperationKind =
   | 'receipt'
   | 'refund'
   | 'void'
   | 'z-report'
-  | 'x-report';
+  | 'x-report'
+  | 'test-print';
 
 /**
  * - `running`: in esecuzione in questo processo;
@@ -39,10 +41,10 @@ export type BeginResult =
   | { action: 'replay'; result: unknown }
   | { action: 'blocked'; record: OperationRecord };
 
-export class JournalError extends Error {
+export class JournalError extends LocalizedError {
   constructor(
     readonly code: 'KEY_REUSED' | 'NOT_UNKNOWN' | 'NOT_FOUND',
-    message: string,
+    message: string | MessageRef,
   ) {
     super(message);
     this.name = 'JournalError';
@@ -139,19 +141,13 @@ export class OperationJournal {
     const existing = this.records.get(key);
     if (existing) {
       if (existing.kind !== kind) {
-        throw new JournalError(
-          'KEY_REUSED',
-          'La chiave di idempotenza è già stata usata per un altro tipo di operazione.',
-        );
+        throw new JournalError('KEY_REUSED', msg('journal.keyReusedKind'));
       }
       if (
         existing.status !== 'failed' &&
         existing.requestHash !== requestHash
       ) {
-        throw new JournalError(
-          'KEY_REUSED',
-          'La chiave di idempotenza è già stata usata con contenuto diverso.',
-        );
+        throw new JournalError('KEY_REUSED', msg('journal.keyReusedContent'));
       }
       if (existing.status === 'completed')
         return { action: 'replay', result: existing.result };
@@ -205,12 +201,9 @@ export class OperationJournal {
   ): Promise<OperationRecord> {
     const existing = this.records.get(key);
     if (!existing)
-      throw new JournalError('NOT_FOUND', 'Operazione non trovata.');
+      throw new JournalError('NOT_FOUND', msg('http.operationNotFound'));
     if (existing.status !== 'unknown') {
-      throw new JournalError(
-        'NOT_UNKNOWN',
-        'Solo le operazioni con esito ignoto possono essere riconciliate.',
-      );
+      throw new JournalError('NOT_UNKNOWN', msg('journal.notUnknown'));
     }
     await this.append({
       phase: 'resolved',

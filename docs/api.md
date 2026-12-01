@@ -2,7 +2,8 @@
 
 The agent listens on `http://127.0.0.1:<port>` (default port `47821`, configurable). All paths are under `/api/v1`. This
 document describes what `src/agent/http.ts` implements; tests are in `src/agent/http.test.ts`. User-facing messages
-(`detail`) are in Italian and are meant to be shown to the shop operator.
+(`detail`) are meant to be shown to the shop operator: Italian by default, English on request (see
+[Message language](#message-language)).
 
 ## Access rules
 
@@ -32,7 +33,7 @@ Errors are `application/problem+json`:
   "type": "about:blank",
   "title": "Conflict",
   "status": 409,
-  "detail": "Messaggio in italiano per l'operatore.",
+  "detail": "Messaggio per l'operatore (italiano, o inglese con Accept-Language).",
   "code": "OPERATION_OUTCOME_UNKNOWN"
 }
 ```
@@ -65,6 +66,25 @@ Printer errors add `outcome` (`not_sent` | `rejected` | `unknown`) and `retryabl
 
 `outcome: "unknown"` means the command was sent and the result is not known: never repeat it blindly.
 
+### Message language
+
+The text of `detail` (and nothing else) depends on the request's `Accept-Language` header. **Italian is the default.**
+English is used when the best language the client asks for among the supported ones (`it`, `en`; highest q-value, then
+first listed) is `en`: `en`, `en-US`, `en-US,en;q=0.9`, `fr, en;q=0.8`. A missing, unsupported (`fr`, `*`), malformed or
+oversized (more than 512 characters) header gives Italian; it never causes an error. Entries with `q=0` are ignored.
+
+Statuses, `code`, `outcome`, `retryable`, `operationStatus`, response shapes and idempotency behavior are identical in both
+languages. Problem responses also carry `Content-Language: it` or `en` (additive). `Accept-Language` is a CORS-safelisted
+request header: browsers can send it without a preflight.
+
+The language is not part of the request's identity: the same `Idempotency-Key` replayed with a different `Accept-Language` is
+the same operation (one emission). Replays return the stored successful `result` as it is (it contains no message text).
+The operation journal stores error messages in Italian, whatever the language of the request that caused them; `GET
+/api/v1/operations/{key}` returns that stored text in its `error.message`. Clients should rely on `code`, not on the text.
+
+Some printer-originated details (for example the reason a printer gives for refusing a refund) are passed through as the
+printer library reports them and are not translated.
+
 ## Read endpoints
 
 ### `GET /api/v1/health` (no token)
@@ -88,7 +108,9 @@ Printer errors add `outcome` (`not_sent` | `rejected` | `unknown`) and `retryabl
     "refund": true,
     "void": true,
     "lottery": true,
-    "xReport": true
+    "xReport": true,
+    "testPrint": true,
+    "rtStatus": true
   },
   "agentVersion": "0.1.0",
   "apiVersion": 1
@@ -104,8 +126,47 @@ additive fields.
 { "state": "ready", "paperNearEnd": false, "fiscalDayOpen": true }
 ```
 
-`state` is one of `ready`, `busy`, `offline`, `paper_out`, `cover_open`, `error`. `fiscalDayOpen` is present only if the
-printer reports it. If a command is in flight the answer is `busy` without queueing. `503 NOT_CONFIGURED` without a printer.
+`state` is one of `ready`, `busy`, `offline`, `paper_out`, `cover_open`, `error`. `fiscalDayOpen`, `journalNearEnd` and
+`journalFull` (electronic journal running out / full) are present only if the printer reports them. If a command is in flight the answer is `busy` without queueing. `503 NOT_CONFIGURED` without a printer.
+
+### `GET /api/v1/rt-status`
+
+State of the fiscal recorder (RT), read from the printer. Needs the token like every endpoint except `health`.
+
+```json
+{
+  "state": "ready",
+  "isRT": true,
+  "inService": true,
+  "trainingMode": false,
+  "serialNumber": "99IEB000000",
+  "inServiceSince": "2024-03-15",
+  "journal": { "usedPercent": 42.5, "nearEnd": false, "full": false },
+  "transmission": {
+    "ok": true,
+    "errorCodes": { "application": "000", "http": "200", "xml": "000" }
+  }
+}
+```
+
+- `state`: `ready` (data below), `busy` or `offline`. Same rule as `/status`: if a command is in flight the answer is `busy`
+  **without queueing and without reading the printer**; if the printer does not answer it is `offline` (HTTP 200, like
+  `/status`). In both cases every other field is `null` (`journal` keeps its three fields, all `null`).
+- Each part is read on its own: a part that fails or cannot be interpreted is `null` while the others are still returned.
+  If the link drops, the remaining reads are skipped. If nothing at all could be read, the error of the first read is returned (a link failure shows as `offline`).
+- `trainingMode: true` means the printer is in training mode: documents issued then have no fiscal value.
+- `serialNumber`: letters and digits only (up to 16), `null` otherwise. It is returned only to the authenticated client and
+  never written to the agent log. `inServiceSince`: `YYYY-MM-DD`, `null` if missing or not a real date.
+- `journal.usedPercent`: 0-100 with one decimal, `null` if not a finite number in range. `nearEnd` / `full`: electronic
+  journal running out / exhausted.
+- `transmission`: last transmission to the tax authority. `ok` is `false` if any error code is non-zero (HTTP codes `2xx`
+  count as success), `true` if the printer reports success and no error, `null` if the answer does not tell. The whole
+  object is `null` if the answer was empty. Codes are 1-3 letters or digits, `null` when empty; they are the printer's own
+  codes, not raw printer text.
+- What to do about transmission errors, or a nearly full journal, is a question for your own tax consultant or the printer's
+  technician; the agent only reports what the printer says.
+- `501 UNSUPPORTED` if the driver cannot read the status (`capabilities.rtStatus` is `false`), `503 NOT_CONFIGURED` without a
+  printer. The read does not use `Idempotency-Key` and is not journaled (it emits nothing).
 
 ## Operations (idempotent)
 
@@ -212,6 +273,18 @@ Empty body (or `{}`). Closes the fiscal day. Response: `{ "zReportNumber": 9 }` 
 
 Empty body (or `{}`). Response: `{}`. `501 UNSUPPORTED` if the printer cannot print X reports.
 
+### `POST /api/v1/test-print`
+
+Empty body (or `{}`). Prints a short **non-fiscal** document: the application name, local date and time, a line saying it is
+a non-fiscal test print and that the printer is responding. No customer data, no fiscal value, no change to fiscal totals; the
+printer's training mode is not used. The text is in the language of `Accept-Language` (`it` by default). Response:
+`{ "printedAt": "2026-01-15T10:30:00.000Z" }`.
+
+It is an idempotent operation like the others: `Idempotency-Key` required, one key prints at most once (a repeat is a replay),
+it is serialized with every other command, and it is journaled with `kind: "test-print"`. A failure is always reported as
+definite (`not_sent` / `rejected`, never `unknown`): nothing fiscal can have been issued, and the agent closes a non-fiscal
+document left open before the next command. `501 UNSUPPORTED` if the printer cannot do it (`capabilities.testPrint` is `false`).
+
 ## Operations journal
 
 ### `GET /api/v1/operations/{key}`
@@ -228,7 +301,7 @@ Empty body (or `{}`). Response: `{}`. `501 UNSUPPORTED` if the printer cannot pr
 }
 ```
 
-`kind`: `receipt`, `refund`, `void`, `z-report`, `x-report`. `status`: `running`, `unknown`, `completed`, `failed`.
+`kind`: `receipt`, `refund`, `void`, `z-report`, `x-report`, `test-print`. `status`: `running`, `unknown`, `completed`, `failed`.
 `result` is present when completed (or resolved as printed); `error` when failed or unknown.
 
 ### `POST /api/v1/operations/{key}/resolve`

@@ -1,8 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { Agent, type AgentLogger } from './agent';
-import { ConfigError, type ConfigField, type DeviceStatus } from './driver';
+import { Agent, type AgentLogger, type RtStatusReport } from './agent';
+import {
+  ConfigError,
+  DriverError,
+  type ConfigField,
+  type DeviceStatus,
+} from './driver';
 import { startHttpServer, type AgentHttpServer } from './http';
+import { errorText, msg, t, type Locale } from './i18n';
 import { OperationJournal } from './journal';
 import type { DriverRegistry } from './registry';
 import {
@@ -17,6 +23,8 @@ export interface RuntimeOptions {
   registry: DriverRegistry;
   logger: AgentLogger;
   version: string;
+  /** Lingua dell'interfaccia (finestra impostazioni, verifica del collegamento), dalla lingua del sistema. */
+  locale: Locale;
   /** Intervallo di porte ammesso per il server locale (default 1024-65535). */
   portRange?: [number, number];
 }
@@ -28,6 +36,8 @@ export interface DriverInfo {
 }
 
 export interface RuntimeState {
+  /** Lingua dell'interfaccia: la finestra impostazioni la usa per i propri testi. */
+  locale: Locale;
   drivers: DriverInfo[];
   settings: AgentSettings;
   serverPort: number | null;
@@ -44,6 +54,11 @@ export interface ConnectionCheck {
   message: string;
   device?: DeviceStatus;
 }
+
+/** Con un messaggio per l'utente quando non riesce (testi già nella lingua dell'interfaccia). */
+export type UiResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; message: string };
 
 const MAX_ORIGINS = 20;
 
@@ -95,9 +110,12 @@ export class AgentRuntime {
 
   state(): RuntimeState {
     return {
-      drivers: this.options.registry
-        .list()
-        .map(({ id, label, fields }) => ({ id, label, fields })),
+      locale: this.options.locale,
+      drivers: this.options.registry.list().map(({ id, label, fields }) => ({
+        id,
+        label,
+        fields: fields(this.options.locale),
+      })),
       settings: structuredClone(this.settings),
       serverPort: this.server?.port ?? null,
       serverError: this.serverError,
@@ -108,21 +126,18 @@ export class AgentRuntime {
 
   /** Prova a parlare con la stampante: serve al pulsante «Verifica collegamento». */
   async checkConnection(): Promise<ConnectionCheck> {
+    const locale = this.options.locale;
     if (this.settings.driverId === null)
-      return {
-        ok: false,
-        message: 'Scegli e salva una stampante prima di verificare.',
-      };
+      return { ok: false, message: t(locale, 'runtime.chooseFirst') };
     try {
       const device = await this.agent.getStatus();
       const messages: Record<DeviceStatus['state'], string> = {
-        ready: 'Stampante pronta.',
-        busy: 'La stampante sta lavorando: riprova tra poco.',
-        offline:
-          'La stampante non risponde: controlla cavo, indirizzo e che sia accesa.',
-        paper_out: 'Carta esaurita: sostituisci il rotolo.',
-        cover_open: 'Coperchio aperto: chiudilo.',
-        error: 'La stampante segnala un errore.',
+        ready: t(locale, 'runtime.ready'),
+        busy: t(locale, 'runtime.busy'),
+        offline: t(locale, 'runtime.offline'),
+        paper_out: t(locale, 'runtime.paperOut'),
+        cover_open: t(locale, 'runtime.coverOpen'),
+        error: t(locale, 'runtime.deviceError'),
       };
       return {
         ok: device.state === 'ready' || device.state === 'busy',
@@ -132,7 +147,42 @@ export class AgentRuntime {
     } catch (e) {
       return {
         ok: false,
-        message: e instanceof Error ? e.message : 'Verifica non riuscita.',
+        message: errorText(e, locale) ?? t(locale, 'runtime.checkFailed'),
+      };
+    }
+  }
+
+  /** Pulsante «Stampa di prova»: `key` è casuale per ogni clic, quindi non è mai una ripetizione. */
+  async testPrint(key: string): Promise<UiResult<null>> {
+    const locale = this.options.locale;
+    if (this.settings.driverId === null)
+      return { ok: false, message: t(locale, 'runtime.chooseFirst') };
+    try {
+      await this.agent.testPrint(key, locale);
+      return { ok: true, value: null };
+    } catch (e) {
+      // Nessun testo del registratore nel log: solo il codice (stampa di prova: nessun dato del cliente).
+      this.options.logger.warn('Stampa di prova non riuscita', {
+        code: e instanceof DriverError ? e.code : 'UNEXPECTED',
+      });
+      return {
+        ok: false,
+        message: errorText(e, locale) ?? t(locale, 'main.operationFailed'),
+      };
+    }
+  }
+
+  /** Sezione «Stato registratore» della finestra impostazioni. */
+  async rtStatus(): Promise<UiResult<RtStatusReport>> {
+    const locale = this.options.locale;
+    if (this.settings.driverId === null)
+      return { ok: false, message: t(locale, 'runtime.chooseFirst') };
+    try {
+      return { ok: true, value: await this.agent.getRtStatus() };
+    } catch (e) {
+      return {
+        ok: false,
+        message: errorText(e, locale) ?? t(locale, 'main.operationFailed'),
       };
     }
   }
@@ -187,13 +237,11 @@ export class AgentRuntime {
       http.port > maxPort
     ) {
       throw new ConfigError(
-        `Porta dell'agent non valida: serve un numero da ${minPort} a ${maxPort}.`,
+        msg('runtime.invalidPort', { min: minPort, max: maxPort }),
       );
     }
     if (typeof http.token !== 'string' || http.token.length < 16) {
-      throw new ConfigError(
-        'Il token deve avere almeno 16 caratteri: rigeneralo.',
-      );
+      throw new ConfigError(msg('runtime.tokenTooShort'));
     }
     const origins = [
       ...new Set(
@@ -201,13 +249,16 @@ export class AgentRuntime {
       ),
     ];
     if (origins.length > MAX_ORIGINS)
-      throw new ConfigError(`Al massimo ${MAX_ORIGINS} origini autorizzate.`);
+      throw new ConfigError(
+        msg('runtime.tooManyOrigins', { max: MAX_ORIGINS }),
+      );
     for (const origin of origins) validateOrigin(origin);
 
     let driverConfig: unknown = null;
     if (next.driverId !== null) {
       const descriptor = this.options.registry.get(next.driverId);
-      if (!descriptor) throw new ConfigError('Stampante non supportata.');
+      if (!descriptor)
+        throw new ConfigError(msg('runtime.printerNotSupported'));
       // si conserva la configurazione grezza ma solo dopo averla convalidata dal driver
       descriptor.parseConfig(next.driverConfig);
       driverConfig = next.driverConfig;
@@ -224,7 +275,7 @@ export class AgentRuntime {
       await this.agent.configure(settings.driverId, settings.driverConfig);
       this.driverError = null;
     } catch (e) {
-      this.driverError = e instanceof Error ? e.message : String(e);
+      this.driverError = errorText(e, this.options.locale) ?? String(e);
       this.options.logger.error(
         'Stampante non configurabile con le impostazioni salvate',
         { error: this.driverError },
@@ -243,7 +294,7 @@ export class AgentRuntime {
       this.serverError = null;
     } catch (e) {
       this.server = null;
-      this.serverError = e instanceof Error ? e.message : String(e);
+      this.serverError = errorText(e, this.options.locale) ?? String(e);
       this.options.logger.error('Server locale non avviato', {
         error: this.serverError,
       });
@@ -257,17 +308,13 @@ function validateOrigin(origin: string): void {
   try {
     url = new URL(origin);
   } catch {
-    throw new ConfigError(
-      `Origine non valida: «${origin}». Esempio: https://gestionale.example`,
-    );
+    throw new ConfigError(msg('runtime.originUnparsable', { origin }));
   }
   const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
   if (
     url.origin !== origin ||
     !(url.protocol === 'https:' || (url.protocol === 'http:' && local))
   ) {
-    throw new ConfigError(
-      `Origine non valida: «${origin}». Indica schema e dominio senza percorso, con https (esempio: https://gestionale.example).`,
-    );
+    throw new ConfigError(msg('runtime.originInvalid', { origin }));
   }
 }

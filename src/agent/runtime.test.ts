@@ -1,7 +1,8 @@
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ConfigError } from './driver';
+import { ConfigError, DriverError } from './driver';
+import { msg } from './i18n';
 import { DriverRegistry } from './registry';
 import { AgentRuntime } from './runtime';
 import { FakeDriver, fakeDescriptor, silentLogger, tempDir } from './testing';
@@ -16,7 +17,7 @@ afterEach(async () => {
   );
 });
 
-async function create(dataDir?: string) {
+async function create(dataDir?: string, locale: 'it' | 'en' = 'it') {
   const driver = new FakeDriver();
   const registry = new DriverRegistry();
   registry.register(fakeDescriptor(driver));
@@ -26,6 +27,7 @@ async function create(dataDir?: string) {
     registry,
     logger: silentLogger,
     version: 'test',
+    locale,
     portRange: [0, 65535],
   });
   runtimes.push(runtime);
@@ -53,7 +55,7 @@ describe('AgentRuntime', () => {
     await first.runtime.apply({
       ...(await withPort(first.runtime)),
       driverId: 'fake',
-      driverConfig: { host: '10.0.0.5' },
+      driverConfig: { host: '192.168.1.50' },
     });
     await first.runtime.stop();
 
@@ -69,7 +71,7 @@ describe('AgentRuntime', () => {
     await runtime.apply({
       ...(await withPort(runtime)),
       driverId: 'fake',
-      driverConfig: { host: '10.0.0.5' },
+      driverConfig: { host: '192.168.1.50' },
     });
     const before = runtime.state();
 
@@ -165,7 +167,7 @@ describe('AgentRuntime', () => {
     await runtime.apply({
       ...(await withPort(runtime)),
       driverId: 'fake',
-      driverConfig: { host: '10.0.0.5' },
+      driverConfig: { host: '192.168.1.50' },
     });
     await runtime.stop();
 
@@ -188,7 +190,7 @@ describe('AgentRuntime', () => {
     await runtime.apply({
       ...(await withPort(runtime)),
       driverId: 'fake',
-      driverConfig: { host: '10.0.0.5' },
+      driverConfig: { host: '192.168.1.50' },
     });
     expect(runtime.state().unresolvedOperations).toBe(0);
   });
@@ -211,7 +213,7 @@ describe('impostazioni danneggiate', () => {
     await runtime.apply({
       ...(await withPort(runtime)),
       driverId: 'fake',
-      driverConfig: { host: '10.0.0.5' },
+      driverConfig: { host: '192.168.1.50' },
     });
     expect(runtime.agent.activity()).toEqual({
       commandInFlight: false,
@@ -241,5 +243,146 @@ describe('impostazioni danneggiate', () => {
     open();
     await settled;
     expect(runtime.agent.activity().commandInFlight).toBe(false);
+  });
+});
+
+describe("lingua dell'interfaccia", () => {
+  it('stato, verifica e errori di configurazione seguono la lingua del sistema', async () => {
+    const it = await create();
+    const en = await create(undefined, 'en');
+    expect(it.runtime.state().locale).toBe('it');
+    expect(en.runtime.state().locale).toBe('en');
+    expect((await it.runtime.checkConnection()).message).toBe(
+      'Scegli e salva una stampante prima di verificare.',
+    );
+    expect((await en.runtime.checkConnection()).message).toBe(
+      'Choose and save a printer before checking.',
+    );
+    // `apply` lancia errori con chiave: la finestra li rende nella lingua del sistema (main.ts, `fail`).
+    const reason = async (p: Promise<unknown>) => {
+      const e = await p.then(
+        () => undefined,
+        (x: unknown) => x,
+      );
+      expect(e).toBeInstanceOf(ConfigError);
+      return (e as ConfigError).localize('en');
+    };
+    const base = await withPort(en.runtime);
+    expect(await reason(en.runtime.apply({ ...base, driverId: 'nope' }))).toBe(
+      'Printer not supported.',
+    );
+    expect(
+      await reason(
+        en.runtime.apply({ ...base, http: { ...base.http, port: 70000 } }),
+      ),
+    ).toBe('Invalid agent port: a number from 0 to 65535 is required.');
+    expect(
+      await reason(
+        en.runtime.apply({
+          ...base,
+          http: { ...base.http, allowedOrigins: ['http://evil.example'] },
+        }),
+      ),
+    ).toMatch(/^Invalid origin/);
+  });
+
+  it('la stampante fuori linea e la porta occupata sono spiegate nella lingua scelta', async () => {
+    const { runtime, driver } = await create(undefined, 'en');
+    await runtime.apply({
+      ...(await withPort(runtime)),
+      driverId: 'fake',
+      driverConfig: { host: '192.168.1.50' },
+    });
+    driver.status = { state: 'paper_out', paperNearEnd: false };
+    expect((await runtime.checkConnection()).message).toBe(
+      'Out of paper: replace the roll.',
+    );
+    const busy = await new Promise<net.Server>((resolve) => {
+      const s = net.createServer().listen(0, '127.0.0.1', () => resolve(s));
+    });
+    servers.push(busy);
+    const port = (busy.address() as net.AddressInfo).port;
+    const clash = await runtime
+      .apply({
+        ...(await withPort(runtime)),
+        driverId: 'fake',
+        driverConfig: { host: '192.168.1.50' },
+        http: { ...runtime.state().settings.http, port },
+      })
+      .catch((e: unknown) => e);
+    // la porta occupata arriva già nella lingua del sistema, perché il runtime la rende subito
+    expect((clash as ConfigError).message).toMatch(
+      `Port ${port} is already in use`,
+    );
+  });
+});
+
+describe('stampa di prova e stato registratore dalla finestra impostazioni', () => {
+  async function configured(locale: 'it' | 'en' = 'it') {
+    const ctx = await create(undefined, locale);
+    await ctx.runtime.apply({
+      ...(await withPort(ctx.runtime)),
+      driverId: 'fake',
+      driverConfig: { host: '192.168.1.50' },
+    });
+    return ctx;
+  }
+
+  it('senza stampante: messaggio chiaro, nessuna operazione', async () => {
+    const { runtime, driver } = await create();
+    expect(await runtime.testPrint('settings-test-print-1')).toEqual({
+      ok: false,
+      message: 'Scegli e salva una stampante prima di verificare.',
+    });
+    expect((await runtime.rtStatus()).ok).toBe(false);
+    expect(driver.testPrints).toHaveLength(0);
+  });
+
+  it('stampa di prova: nella lingua dell’interfaccia, journalata, e ogni chiave è una stampa', async () => {
+    const { runtime, driver } = await configured('en');
+    expect(await runtime.testPrint('settings-test-print-1')).toEqual({
+      ok: true,
+      value: null,
+    });
+    await runtime.testPrint('settings-test-print-2');
+    expect(driver.testPrints.map((c) => c.locale)).toEqual(['en', 'en']);
+    expect(runtime.agent.operation('settings-test-print-1')?.kind).toBe(
+      'test-print',
+    );
+  });
+
+  it('errore del driver: testo localizzato, senza nomi interni', async () => {
+    const { runtime, driver } = await configured('en');
+    driver.nextError = new DriverError(
+      'PAPER_OUT',
+      'rejected',
+      msg('runtime.paperOut'),
+    );
+    expect(await runtime.testPrint('settings-test-print-3')).toEqual({
+      ok: false,
+      message: 'Out of paper: replace the roll.',
+    });
+    driver.nextError = new Error('boom');
+    const unknown = await runtime.testPrint('settings-test-print-4');
+    expect(unknown.ok).toBe(false);
+    expect(JSON.stringify(unknown)).not.toMatch(/boom|UNKNOWN_OUTCOME/);
+  });
+
+  it('stato registratore: dati e offline', async () => {
+    const { runtime, driver } = await configured();
+    const ok = await runtime.rtStatus();
+    expect(ok).toMatchObject({
+      ok: true,
+      value: { state: 'ready', serialNumber: '99IEB000000' },
+    });
+    driver.nextError = new DriverError(
+      'OFFLINE',
+      'not_sent',
+      msg('runtime.offline'),
+    );
+    expect(await runtime.rtStatus()).toMatchObject({
+      ok: true,
+      value: { state: 'offline' },
+    });
   });
 });
