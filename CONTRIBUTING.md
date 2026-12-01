@@ -28,11 +28,12 @@ against the emulator shipped with the printer library (`src/agent/drivers/custom
 A driver translates the agent's neutral operations into the protocol of one printer family. The HTTP API does not change.
 
 1. Implement `FiscalPrinterDriver` and describe it with a `DriverDescriptor` (see `src/agent/driver.ts`):
-   - `id`, `label`, `fields` (the settings form is generated from `fields`: `text`, `number`, `select`, `serial-port`,
-     with `visibleWhen`), `parseConfig(raw)` (validate and throw `ConfigError` with an Italian message naming problem and fix)
+   - `id`, `label`, `fields(locale)` (the settings form is generated from it: `text`, `number`, `select`, `serial-port`,
+     with `visibleWhen`; labels and hints from the message catalog in both languages), `parseConfig(raw)` (validate and throw
+     `ConfigError(msg(...))` with a catalog message, Italian and English, naming problem and fix)
      and `create(config, { logger })`.
    - `capabilities` (`refund`, `void`, `lottery`, `xReport`): the API answers `501 UNSUPPORTED` for what is not supported.
-   - Throw `DriverError(code, outcome, message)` with the right `outcome`: `not_sent` (nothing printed, safe to retry),
+   - Throw `DriverError(code, outcome, msg(...))` (a catalog message, rendered in the request's language) with the right `outcome`: `not_sent` (nothing printed, safe to retry),
      `rejected` (the printer refused, nothing printed) or `unknown` (the command left and the result is not known: never retry
      blindly). Anything unclassified is treated as `unknown`.
    - Never log receipt contents or customer data.

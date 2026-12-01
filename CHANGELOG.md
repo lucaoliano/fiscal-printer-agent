@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Non-fiscal test print: `POST /api/v1/test-print` (idempotent, journaled as `test-print`) and a «Stampa di prova» /
+  «Test print» button in the settings window. It prints fixed text only (no customer data) and never touches fiscal
+  totals. New capabilities `testPrint` and `rtStatus` in `GET /api/v1/info`.
+- Fiscal recorder status: `GET /api/v1/rt-status` (in service, training mode, serial number, journal memory use,
+  last transmission to the tax authority) and a «Stato registratore» / «Recorder status» section in the settings
+  window. `GET /api/v1/status` gains the optional `journalNearEnd` and `journalFull` fields (additive).
+- English interface and messages: the tray, dialogs, menus and settings window follow the system language (Italian if
+  preferred, otherwise English). The local API keeps Italian `detail` messages by default and answers in English when the
+  request's `Accept-Language` prefers `en` (additive: codes, statuses and shapes are unchanged; problem responses also carry
+  `Content-Language`).
+
 ## [0.1.0] - 2026-11-28
 
 First public import. Not yet validated on real hardware.

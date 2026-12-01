@@ -24,7 +24,8 @@
     "lint:fix": "oxlint --fix && oxfmt --write",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "publish": "electron-forge publish"
+    "publish": "electron-forge publish",
+    "start:emulator": "custom-fiscal-emulator --verbose --protocol custom-dll"
   },
   "devDependencies": {
     "@electron-forge/cli": "8.0.1",

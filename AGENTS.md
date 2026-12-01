@@ -26,10 +26,16 @@ printers. Custom RT is the first driver (through `@lucaoliano/custom-fiscal-prin
   against DNS rebinding. Do not add a "disable security" switch.
 - **Updates must be safe**: `quitAndInstall` only through `canInstallNow` (no command in flight, nothing pending or unknown in
   the journal). A failing update check never crashes the agent and never shows an error to shop staff.
-- **Language**: UI copy and user-facing error messages in Italian, naming the problem and the fix, without internal names
-  (no enum values, permission names or stack traces). Code, comments, docs and rules files in English; existing Italian
-  comments may stay.
-- **Legal points** (tax, fiscal, privacy) are written as questions for one's own consultant, never as asserted obligations.
+- **Language**: UI copy and user-facing messages exist in Italian and English, in one typed catalog
+  (`src/agent/messages.ts`, rendered with `src/agent/i18n.ts`; a missing translation is a compile error, and tests check
+  both languages use the same parameters). The app UI (tray, dialogs, menus, settings window) follows the system language
+  (Italian if preferred, else English). HTTP API messages are Italian by default and English when `Accept-Language` asks for
+  it; code, status and shapes never change with the language. Errors in the core carry a message key (`msg(...)`) and are
+  rendered at the edge; do not build user-facing text with template strings, add a catalog entry. Messages name the problem
+  and the fix, without internal names (no enum values, permission names or stack traces). Log messages stay as they are
+  (not user-facing). Code, comments, docs and rules files in English; existing Italian comments may stay.
+- **Legal points** (tax, fiscal, privacy) are written as questions for one's own consultant, never as asserted obligations
+  (in both languages).
   The certified fiscal device is the RT printer; this software is not.
 - **Follow the existing patterns**; flag inconsistencies instead of half-migrating a module.
 - **No secrets in the repository**: no tokens, certificates, `.npmrc` auth lines, real shop data, VAT numbers, serial numbers

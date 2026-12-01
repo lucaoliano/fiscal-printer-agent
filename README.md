@@ -32,7 +32,9 @@ Build from source: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Configuration
 
-Click the tray icon (or «Impostazioni…» in its menu) to open the settings window (Italian UI). It is opened automatically the
+Click the tray icon (or «Impostazioni…» in its menu) to open the settings window. The interface (tray, settings, dialogs) follows the system language: Italian if it is your
+preferred language, English otherwise. The local API answers with Italian messages by default and English when the request
+sends `Accept-Language: en` (see [docs/api.md](docs/api.md)). It is opened automatically the
 first time, or when something needs attention.
 
 | Setting         | Notes                                                                                                                                                                                                                |
@@ -58,7 +60,7 @@ your user).
 
 ## Local API
 
-Summary: `GET /api/v1/health | info | status`, `POST /api/v1/receipt | refund | void | z-report | x-report`,
+Summary: `GET /api/v1/health | info | status | rt-status`, `POST /api/v1/receipt | refund | void | z-report | x-report | test-print`,
 `GET /api/v1/operations/{key}`, `POST /api/v1/operations/{key}/resolve`. Full reference: [docs/api.md](docs/api.md).
 
 ```sh
@@ -90,7 +92,7 @@ supported; macOS only for signed and notarized builds with `FISCAL_AGENT_MACOS_S
 builds and with `FISCAL_AGENT_DISABLE_UPDATES=1`. Because the agent drives a fiscal printer, it **never restarts by itself**:
 when an update is downloaded the tray shows «Aggiornamento pronto: si installa al prossimo avvio» and «Riavvia e aggiorna», which
 refuses while a command is running or while any operation is pending or has an unknown outcome. Otherwise the update is applied
-the next time the agent starts. A failed check (offline, release not published yet) is only a line in `agent.log`.
+the next time the agent starts. The tray entry «Verifica aggiornamenti» runs a check right away (only present when updates are enabled). A failed check (offline, release not published yet) is only a line in `agent.log`.
 
 ## Code signing (maintainers)
 

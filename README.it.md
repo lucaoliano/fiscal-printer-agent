@@ -31,7 +31,9 @@ Per compilare dai sorgenti vedi [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Configurazione
 
-Clicca l'icona nella tray (o «Impostazioni…» nel suo menu) per aprire la finestra delle impostazioni. Si apre da sola al primo
+Clicca l'icona nella tray (o «Impostazioni…» nel suo menu) per aprire la finestra delle impostazioni. L'interfaccia (tray, impostazioni, finestre di dialogo) segue la lingua del
+sistema: italiano se è la lingua preferita, inglese altrimenti. L'API locale risponde con messaggi in italiano per
+impostazione predefinita, in inglese se la richiesta invia `Accept-Language: en` (vedi [docs/api.md](docs/api.md)). Si apre da sola al primo
 avvio o quando qualcosa richiede attenzione.
 
 | Impostazione          | Note                                                                                                                                                                                                                                                |
@@ -57,7 +59,7 @@ dal tuo utente).
 
 ## API locale
 
-In sintesi: `GET /api/v1/health | info | status`, `POST /api/v1/receipt | refund | void | z-report | x-report`,
+In sintesi: `GET /api/v1/health | info | status | rt-status`, `POST /api/v1/receipt | refund | void | z-report | x-report | test-print`,
 `GET /api/v1/operations/{key}`, `POST /api/v1/operations/{key}/resolve`. Riferimento completo: [docs/api.md](docs/api.md)
 (in inglese).
 
@@ -91,7 +93,7 @@ macOS solo per build firmate e notarizzate con `FISCAL_AGENT_MACOS_SIGNED=1`. Gl
 sviluppo e con `FISCAL_AGENT_DISABLE_UPDATES=1`. Poiché l'agent comanda un registratore fiscale, **non si riavvia mai da solo**:
 quando un aggiornamento è scaricato la tray mostra «Aggiornamento pronto: si installa al prossimo avvio» e «Riavvia e aggiorna»,
 che rifiuta finché un comando è in corso o finché c'è un'operazione in sospeso o con esito ignoto. Altrimenti l'aggiornamento
-si applica al successivo avvio dell'agent. Un controllo fallito (rete assente, release non ancora pubblicata) è solo una riga
+si applica al successivo avvio dell'agent. Dalla tray, «Verifica aggiornamenti» avvia un controllo subito (la voce è presente solo quando gli aggiornamenti sono attivi). Un controllo fallito (rete assente, release non ancora pubblicata) è solo una riga
 in `agent.log`.
 
 ## Firma del codice (per chi mantiene il progetto)
