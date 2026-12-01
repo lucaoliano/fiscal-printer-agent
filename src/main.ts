@@ -9,11 +9,13 @@ import {
   Tray,
   type IpcMainInvokeEvent,
 } from 'electron';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import started from 'electron-squirrel-startup';
 import type { AgentLogger } from './agent/agent';
 import { ConfigError } from './agent/driver';
+import { resolveSystemLocale, t, type Locale } from './agent/i18n';
 import {
   applicationMenuTemplate,
   editableContextMenuTemplate,
@@ -23,10 +25,10 @@ import { createCustomDescriptor } from './agent/drivers/custom';
 import { listSerialPorts } from './agent/ports';
 import { DriverRegistry } from './agent/registry';
 import { AgentRuntime, type RuntimeState } from './agent/runtime';
-import { IPC, parseSaveRequest, type Result } from './ipc';
+import { IPC, isTrustedSenderUrl, parseSaveRequest, type Result } from './ipc';
 import { createFileLogger } from './logger';
 import { squirrelLoginItem } from './login-item';
-import { TRAY_ICON_DATA_URL } from './tray-icon';
+import { trayIconRepresentations } from './tray-icon';
 import { startUpdater, updateSupport, type Updater } from './updater';
 
 // Avvio con Windows: senza l'agent la cassa non può stampare, quindi parte a ogni accesso.
@@ -50,7 +52,17 @@ if (!hasLock) {
   app.quit();
 }
 
-const APP_NAME = 'Agent stampante fiscale';
+/** Lingua dell'interfaccia: quella del sistema (italiano se è la preferita, altrimenti inglese). Fissata all'avvio. */
+let locale: Locale = 'en';
+
+function systemLocale(): Locale {
+  return resolveSystemLocale([
+    ...app.getPreferredSystemLanguages(),
+    app.getLocale(),
+  ]);
+}
+
+const appName = () => t(locale, 'app.name');
 
 let runtime: AgentRuntime | null = null;
 let settingsWindow: BrowserWindow | null = null;
@@ -63,27 +75,26 @@ const dataDir = process.env.FISCAL_AGENT_DATA_DIR ?? app.getPath('userData');
 
 /** La finestra impostazioni è l'unica pagina autorizzata a parlare con l'IPC. */
 function isTrusted(event: IpcMainInvokeEvent): boolean {
-  const url = event.senderFrame?.url ?? '';
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL)
-    return url.startsWith(MAIN_WINDOW_VITE_DEV_SERVER_URL);
-  return (
-    url ===
+  return isTrustedSenderUrl(
+    event.senderFrame?.url,
+    MAIN_WINDOW_VITE_DEV_SERVER_URL || undefined,
     pathToFileURL(
       path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
-    ).href
+    ).href,
   );
 }
 
 /** Gli errori di configurazione hanno già un messaggio per l'utente; gli altri si scrivono nel log, senza dettagli nella finestra. */
 function fail(e: unknown): { ok: false; message: string } {
-  if (e instanceof ConfigError || e instanceof TypeError)
-    return { ok: false, message: e.message };
+  if (e instanceof ConfigError)
+    return { ok: false, message: e.localize(locale) };
+  if (e instanceof TypeError) return { ok: false, message: e.message };
   logger?.error('Operazione dalle impostazioni non riuscita', {
     error: String(e),
   });
   return {
     ok: false,
-    message: 'Operazione non riuscita: i dettagli sono nel file agent.log.',
+    message: t(locale, 'main.operationFailed'),
   };
 }
 
@@ -103,7 +114,7 @@ function registerIpc(rt: AgentRuntime): void {
     IPC.save,
     guard(async (raw: unknown): Promise<Result<RuntimeState>> => {
       try {
-        const request = parseSaveRequest(raw);
+        const request = parseSaveRequest(raw, locale);
         const current = rt.state().settings;
         await rt.apply({
           driverId: request.driverId,
@@ -140,6 +151,15 @@ function registerIpc(rt: AgentRuntime): void {
     IPC.listPorts,
     guard(() => listSerialPorts()),
   );
+  // Chiave casuale a ogni clic, generata qui e non nella finestra: un doppio clic non è mai una ripetizione dello stesso invio.
+  ipcMain.handle(
+    IPC.testPrint,
+    guard(() => rt.testPrint(`settings-test-print-${randomUUID()}`)),
+  );
+  ipcMain.handle(
+    IPC.rtStatus,
+    guard(() => rt.rtStatus()),
+  );
 }
 
 function openSettings(): void {
@@ -153,7 +173,7 @@ function openSettings(): void {
     width: 600,
     height: 780,
     show: false,
-    title: APP_NAME,
+    title: appName(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -193,11 +213,14 @@ function openSettings(): void {
   window.webContents.on('context-menu', (_event, params) => {
     if (!params.isEditable) return;
     Menu.buildFromTemplate(
-      editableContextMenuTemplate({
-        canCut: params.editFlags.canCut,
-        canCopy: params.editFlags.canCopy,
-        canPaste: params.editFlags.canPaste,
-      }),
+      editableContextMenuTemplate(
+        {
+          canCut: params.editFlags.canCut,
+          canCopy: params.editFlags.canCopy,
+          canPaste: params.editFlags.canPaste,
+        },
+        locale,
+      ),
     ).popup({ window });
   });
 
@@ -214,30 +237,42 @@ function refreshTray(): void {
   if (!tray || !runtime) return;
   const s = runtime.state();
   const lines: string[] = [];
-  if (s.serverError) lines.push('Server non attivo');
+  if (s.serverError) lines.push(t(locale, 'tray.serverDown'));
   else if (s.serverPort !== null)
-    lines.push(`Attivo su 127.0.0.1:${s.serverPort}`);
-  if (s.settings.driverId === null) lines.push('Nessuna stampante configurata');
-  else if (s.driverError) lines.push('Stampante da riconfigurare');
-  if (s.unresolvedOperations > 0)
-    lines.push(`${s.unresolvedOperations} operazioni da riconciliare`);
+    lines.push(t(locale, 'tray.active', { port: s.serverPort }));
+  if (s.settings.driverId === null) lines.push(t(locale, 'tray.noPrinter'));
+  else if (s.driverError) lines.push(t(locale, 'tray.printerReconfigure'));
+  if (s.unresolvedOperations === 1) lines.push(t(locale, 'tray.unresolvedOne'));
+  else if (s.unresolvedOperations > 1)
+    lines.push(t(locale, 'tray.unresolved', { count: s.unresolvedOperations }));
 
   const updateReady = updater?.status === 'ready';
-  if (updateReady)
-    lines.push('Aggiornamento pronto: si installa al prossimo avvio');
+  if (updateReady) lines.push(t(locale, 'tray.updateReady'));
 
-  tray.setToolTip(['Agent stampante fiscale', ...lines].join('\n'));
+  tray.setToolTip([appName(), ...lines].join('\n'));
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Agent stampante fiscale', enabled: false },
+      { label: appName(), enabled: false },
       ...lines.map((label) => ({ label, enabled: false })),
       ...(updateReady
-        ? [{ label: 'Riavvia e aggiorna', click: installUpdate }]
+        ? [{ label: t(locale, 'tray.restartUpdate'), click: installUpdate }]
+        : []),
+      ...(updater?.supported && !updateReady
+        ? [
+            {
+              label:
+                updater.status === 'idle'
+                  ? t(locale, 'tray.checkUpdates')
+                  : t(locale, 'tray.checkingUpdates'),
+              enabled: updater.status === 'idle',
+              click: () => updater?.checkNow(),
+            },
+          ]
         : []),
       { type: 'separator' },
-      { label: 'Impostazioni…', click: openSettings },
+      { label: t(locale, 'tray.settings'), click: openSettings },
       { type: 'separator' },
-      { label: 'Esci', click: () => app.quit() },
+      { label: t(locale, 'tray.quit'), click: () => app.quit() },
     ]),
   );
 }
@@ -247,16 +282,18 @@ function installUpdate(): void {
   if (result && !result.ok) {
     void dialog.showMessageBox({
       type: 'info',
-      title: 'Agent stampante fiscale',
-      message: 'Aggiornamento non installato adesso',
+      title: appName(),
+      message: t(locale, 'dialog.updateNotInstalled'),
       detail: result.message,
-      buttons: ['OK'],
+      buttons: [t(locale, 'dialog.ok')],
     });
   }
 }
 
 function createTray(): void {
-  const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
+  const icon = nativeImage.createEmpty();
+  for (const r of trayIconRepresentations(process.platform))
+    icon.addRepresentation(r);
   icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.on('click', openSettings);
@@ -270,8 +307,14 @@ if (hasLock) {
     // App da tray: nessuna icona nel dock su macOS.
     app.dock?.hide();
 
+    locale = systemLocale();
+
     // Nessun menu predefinito di Electron (Ricarica, strumenti per sviluppatori…).
-    const template = applicationMenuTemplate(process.platform, APP_NAME);
+    const template = applicationMenuTemplate(
+      process.platform,
+      appName(),
+      locale,
+    );
     Menu.setApplicationMenu(template ? Menu.buildFromTemplate(template) : null);
 
     const registry = new DriverRegistry();
@@ -282,6 +325,7 @@ if (hasLock) {
       registry,
       logger,
       version: app.getVersion(),
+      locale,
     });
     runtime = rt;
     registerIpc(rt);
@@ -300,9 +344,11 @@ if (hasLock) {
       platform: process.platform,
       arch: process.arch,
       version: app.getVersion(),
+      locale,
       getActivity: () => rt.agent.activity(),
       onChange: refreshTray,
     });
+    refreshTray(); // ora che si sa se gli aggiornamenti sono attivi
     // Al primo avvio, o se qualcosa non va, si apre subito la finestra: altrimenti l'agent resterebbe muto.
     const s = runtime.state();
     if (s.settings.driverId === null || s.driverError || s.serverError)

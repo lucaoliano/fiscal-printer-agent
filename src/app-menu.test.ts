@@ -10,12 +10,12 @@ const NAME = 'Agent stampante fiscale';
 
 describe('applicationMenuTemplate', () => {
   it('Windows e Linux: nessun menu', () => {
-    expect(applicationMenuTemplate('win32', NAME)).toBeNull();
-    expect(applicationMenuTemplate('linux', NAME)).toBeNull();
+    expect(applicationMenuTemplate('win32', NAME, 'it')).toBeNull();
+    expect(applicationMenuTemplate('linux', NAME, 'it')).toBeNull();
   });
 
   it('macOS: solo menu dell’app e Modifica, senza Visualizza, Finestra, Aiuto', () => {
-    const t = applicationMenuTemplate('darwin', NAME)!;
+    const t = applicationMenuTemplate('darwin', NAME, 'it')!;
     expect(t.map((m) => m.label)).toEqual([NAME, 'Modifica']);
     const roles = t.flatMap((m) =>
       Array.isArray(m.submenu) ? m.submenu.map((i) => i.role) : [],
@@ -44,13 +44,35 @@ describe('applicationMenuTemplate', () => {
   });
 });
 
+describe('menu in inglese', () => {
+  it('stesse voci e ruoli, etichette in inglese', () => {
+    const it = applicationMenuTemplate('darwin', NAME, 'it')!;
+    const en = applicationMenuTemplate('darwin', NAME, 'en')!;
+    const shape = (t: typeof it) =>
+      t.flatMap((m) =>
+        Array.isArray(m.submenu) ? m.submenu.map((i) => i.role ?? i.type) : [],
+      );
+    expect(shape(en)).toEqual(shape(it));
+    expect(en.map((m) => m.label)).toEqual([NAME, 'Edit']);
+    const menu = editableContextMenuTemplate(
+      { canCut: true, canCopy: true, canPaste: true },
+      'en',
+    );
+    expect(menu.map((i) => i.label).filter(Boolean)).toEqual([
+      'Cut',
+      'Copy',
+      'Paste',
+      'Select All',
+    ]);
+  });
+});
+
 describe('editableContextMenuTemplate', () => {
   it('ha le voci di modifica in italiano e rispetta cosa è possibile', () => {
-    const t = editableContextMenuTemplate({
-      canCut: false,
-      canCopy: true,
-      canPaste: true,
-    });
+    const t = editableContextMenuTemplate(
+      { canCut: false, canCopy: true, canPaste: true },
+      'it',
+    );
     expect(t.map((i) => i.label).filter(Boolean)).toEqual([
       'Taglia',
       'Copia',

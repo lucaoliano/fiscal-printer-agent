@@ -145,3 +145,11 @@ button:disabled {
 [hidden] {
   display: none !important;
 }
+
+#rt-lines {
+  margin: 0.5rem 0 0;
+  padding-left: 1.1rem;
+}
+#rt-lines li {
+  margin-top: 0.3rem;
+}

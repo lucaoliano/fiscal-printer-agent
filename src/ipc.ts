@@ -1,4 +1,6 @@
-import type { ConnectionCheck, RuntimeState } from './agent/runtime';
+import { t, type Locale } from './agent/i18n';
+import type { RtStatusReport } from './agent/agent';
+import type { ConnectionCheck, RuntimeState, UiResult } from './agent/runtime';
 
 /** Canali IPC tra la finestra impostazioni e il processo principale. */
 export const IPC = {
@@ -7,6 +9,8 @@ export const IPC = {
   regenerateToken: 'agent:regenerate-token',
   check: 'agent:check',
   listPorts: 'agent:list-ports',
+  testPrint: 'agent:test-print',
+  rtStatus: 'agent:rt-status',
 } as const;
 
 export interface SaveRequest {
@@ -31,36 +35,39 @@ export interface AgentApi {
   regenerateToken(): Promise<Result<RuntimeState>>;
   check(): Promise<ConnectionCheck>;
   listPorts(): Promise<SerialPortInfo[]>;
+  /** La chiave di idempotenza la genera il processo principale a ogni chiamata. */
+  testPrint(): Promise<UiResult<null>>;
+  rtStatus(): Promise<UiResult<RtStatusReport>>;
 }
 
 /** Convalida ciò che arriva dalla finestra: il processo principale non si fida del renderer. */
-export function parseSaveRequest(raw: unknown): SaveRequest {
+export function parseSaveRequest(raw: unknown, locale: Locale): SaveRequest {
   if (typeof raw !== 'object' || raw === null)
-    throw new TypeError('Richiesta non valida.');
+    throw new TypeError(t(locale, 'ipc.invalidRequest'));
   const o = raw as Record<string, unknown>;
   if (
     o.driverId !== null &&
     (typeof o.driverId !== 'string' || o.driverId.length > 64)
   ) {
-    throw new TypeError('Stampante non valida.');
+    throw new TypeError(t(locale, 'ipc.invalidPrinter'));
   }
   const cfg = o.driverConfig;
   if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg))
-    throw new TypeError('Configurazione non valida.');
+    throw new TypeError(t(locale, 'ipc.invalidConfig'));
   const driverConfig: Record<string, string> = {};
   for (const [k, v] of Object.entries(cfg)) {
     if (typeof v !== 'string' || v.length > 300 || k.length > 64)
-      throw new TypeError('Configurazione non valida.');
+      throw new TypeError(t(locale, 'ipc.invalidConfig'));
     driverConfig[k] = v;
   }
   if (typeof o.port !== 'number' || !Number.isInteger(o.port))
-    throw new TypeError('Porta non valida.');
+    throw new TypeError(t(locale, 'ipc.invalidPort'));
   if (
     !Array.isArray(o.allowedOrigins) ||
     o.allowedOrigins.length > 50 ||
     o.allowedOrigins.some((x) => typeof x !== 'string' || x.length > 300)
   ) {
-    throw new TypeError('Origini non valide.');
+    throw new TypeError(t(locale, 'ipc.invalidOrigins'));
   }
   return {
     driverId: o.driverId as string | null,
@@ -68,4 +75,19 @@ export function parseSaveRequest(raw: unknown): SaveRequest {
     port: o.port,
     allowedOrigins: o.allowedOrigins as string[],
   };
+}
+
+/**
+ * Il mittente è la finestra impostazioni? In sviluppo qualunque pagina del server di Vite, nell'app installata solo
+ * il file `index.html` del renderer (confronto esatto: nessun prefisso, nessun altro file).
+ */
+export function isTrustedSenderUrl(
+  url: string | undefined,
+  devServerUrl: string | undefined,
+  rendererFileUrl: string,
+): boolean {
+  const u = url ?? '';
+  if (devServerUrl)
+    return u === devServerUrl || u.startsWith(`${devServerUrl}/`);
+  return u === rendererFileUrl;
 }

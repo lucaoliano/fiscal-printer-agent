@@ -1,5 +1,7 @@
 import './index.css';
+import type { RtStatusReport } from './agent/agent';
 import type { ConfigField } from './agent/driver';
+import { t, type Locale, type MessageKey } from './agent/i18n';
 import type { RuntimeState } from './agent/runtime';
 import type { AgentApi, Result, SerialPortInfo } from './ipc';
 
@@ -25,8 +27,31 @@ const message = $('message');
 const checkResult = $('check-result');
 const alerts = $('alerts');
 const checkButton = $<HTMLButtonElement>('check');
+const testPrintButton = $<HTMLButtonElement>('test-print');
+const testPrintResult = $('test-print-result');
+const rtButton = $<HTMLButtonElement>('rt-refresh');
+const rtMessage = $('rt-message');
+const rtLines = $('rt-lines');
+
+/** Sopra questa quota di memoria del giornale si avvisa. */
+const JOURNAL_WARNING_PERCENT = 90;
+
+let testPrinting = false;
+let rtReading = false;
 
 let state: RuntimeState;
+/** Lingua dell'interfaccia, decisa dal processo principale (lingua del sistema). */
+let locale: Locale = 'it';
+
+/** Imposta `<html lang>` e i testi fissi della pagina (`data-i18n`). */
+function applyLocale(next: Locale): void {
+  locale = next;
+  document.documentElement.lang = next;
+  for (const node of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
+    node.textContent = t(next, node.dataset.i18n as MessageKey & 'app.name');
+  }
+  document.title = t(next, 'app.name');
+}
 let ports: SerialPortInfo[] = [];
 
 interface ElProps {
@@ -63,22 +88,28 @@ function renderAlerts(): void {
   const add = (kind: 'bad' | 'warn', text: string) =>
     alerts.append(el('p', { className: `alert ${kind}` }, text));
   if (state.serverError)
-    add('bad', `Il server dell'agent non è attivo: ${state.serverError}`);
+    add('bad', t(locale, 'ui.serverDown', { reason: state.serverError }));
   else if (state.serverPort !== null) {
     alerts.append(
       el(
         'p',
         { className: 'alert' },
-        `Agent attivo su http://127.0.0.1:${state.serverPort}`,
+        t(locale, 'ui.active', { port: state.serverPort }),
       ),
     );
   }
   if (state.driverError)
-    add('bad', `La stampante salvata non è utilizzabile: ${state.driverError}`);
+    add('bad', t(locale, 'ui.printerUnusable', { reason: state.driverError }));
   if (state.unresolvedOperations > 0) {
     add(
       'warn',
-      `${state.unresolvedOperations} operazion${state.unresolvedOperations === 1 ? 'e ha' : 'i hanno'} esito ignoto: controlla gli scontrini stampati e riconciliale dal gestionale prima di ripetere la vendita.`,
+      t(
+        locale,
+        state.unresolvedOperations === 1
+          ? 'ui.unresolvedOne'
+          : 'ui.unresolvedMany',
+        { count: state.unresolvedOperations },
+      ),
     );
   }
 }
@@ -121,7 +152,7 @@ function renderDriverFields(): void {
     const label = el(
       'label',
       { className: 'field' },
-      field.label + (field.required ? '' : ' (facoltativo)'),
+      field.label + (field.required ? '' : ` ${t(locale, 'ui.optional')}`),
       input,
     );
     label.dataset.key = field.key;
@@ -137,7 +168,7 @@ function renderDriverFields(): void {
     if (field.type === 'serial-port') {
       const refresh = el('button', {
         type: 'button',
-        textContent: 'Aggiorna elenco',
+        textContent: t(locale, 'ui.refreshPorts'),
       });
       refresh.addEventListener('click', async () => {
         ports = await window.agent.listPorts();
@@ -153,11 +184,14 @@ function renderDriverFields(): void {
 function portOptions(current: string): { value: string; label: string }[] {
   const options = ports.map((p) => ({ value: p.path, label: p.label }));
   if (current && !options.some((o) => o.value === current))
-    options.unshift({ value: current, label: `${current} (non trovata)` });
+    options.unshift({
+      value: current,
+      label: `${current} ${t(locale, 'ui.portNotFound')}`,
+    });
   if (options.length === 0)
     options.push({
       value: '',
-      label: 'Nessuna porta trovata: collega la stampante e aggiorna',
+      label: t(locale, 'ui.noPorts'),
     });
   return options;
 }
@@ -199,7 +233,7 @@ function readDriverConfig(): Record<string, string> {
 function render(next: RuntimeState): void {
   state = next;
   driverSelect.replaceChildren(
-    el('option', { value: '', textContent: 'Nessuna stampante' }),
+    el('option', { value: '', textContent: t(locale, 'ui.noPrinter') }),
     ...state.drivers.map((d) =>
       el('option', { value: d.id, textContent: d.label }),
     ),
@@ -210,6 +244,66 @@ function render(next: RuntimeState): void {
   tokenInput.value = state.settings.http.token;
   renderDriverFields();
   renderAlerts();
+  updateDeviceButtons();
+}
+
+/** I pulsanti che parlano col registratore servono solo con una stampante salvata e utilizzabile. */
+function updateDeviceButtons(): void {
+  const usable = state.settings.driverId !== null && !state.driverError;
+  testPrintButton.disabled = !usable || testPrinting;
+  rtButton.disabled = !usable || rtReading;
+  if (!usable && rtLines.childElementCount === 0)
+    say(rtMessage, t(locale, 'ui.rtNeedsPrinter'));
+}
+
+/** `AAAA-MM-GG` nel formato della lingua dell'interfaccia. */
+function displayDate(iso: string): string {
+  const [y, m, d] = iso.split('-');
+  return locale === 'it' ? `${d}/${m}/${y}` : iso;
+}
+
+function renderRtStatus(report: RtStatusReport): void {
+  rtLines.replaceChildren();
+  const add = (kind: 'ok' | 'bad' | 'warn' | '', text: string) =>
+    rtLines.append(el('li', { className: kind }, text));
+  if (report.state === 'busy')
+    return say(rtMessage, t(locale, 'ui.rtBusy'), 'warn');
+  if (report.state === 'offline')
+    return say(rtMessage, t(locale, 'ui.rtOffline'), 'bad');
+  say(rtMessage, '');
+
+  if (report.isRT === false) add('bad', t(locale, 'ui.rtNotRt'));
+  else if (report.inService === true) add('ok', t(locale, 'ui.rtInService'));
+  else if (report.inService === false)
+    add('bad', t(locale, 'ui.rtNotInService'));
+  if (report.inServiceSince)
+    add(
+      '',
+      t(locale, 'ui.rtSince', { date: displayDate(report.inServiceSince) }),
+    );
+  if (report.trainingMode === true) add('bad', t(locale, 'ui.rtTrainingOn'));
+  else if (report.trainingMode === false)
+    add('', t(locale, 'ui.rtTrainingOff'));
+
+  const { usedPercent, nearEnd, full } = report.journal;
+  if (usedPercent !== null) {
+    add(
+      usedPercent >= JOURNAL_WARNING_PERCENT ? 'warn' : '',
+      t(locale, 'ui.rtJournalPercent', { percent: usedPercent }),
+    );
+    if (usedPercent >= JOURNAL_WARNING_PERCENT)
+      add('warn', t(locale, 'ui.rtJournalHigh'));
+  }
+  if (full === true) add('bad', t(locale, 'ui.rtJournalFull'));
+  else if (nearEnd === true) add('warn', t(locale, 'ui.rtJournalNearEnd'));
+
+  const tx = report.transmission;
+  if (tx?.ok === true) add('ok', t(locale, 'ui.rtTransmissionOk'));
+  else if (tx?.ok === false) add('bad', t(locale, 'ui.rtTransmissionError'));
+  else add('', t(locale, 'ui.rtTransmissionUnknown'));
+
+  if (report.serialNumber)
+    add('', t(locale, 'ui.rtSerial', { serial: report.serialNumber }));
 }
 
 function applyResult(result: Result<RuntimeState>, okText: string): void {
@@ -225,7 +319,7 @@ driverSelect.addEventListener('change', renderDriverFields);
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  say(message, 'Salvataggio…');
+  say(message, t(locale, 'ui.saving'));
   const result = await window.agent.save({
     driverId: driverSelect.value || null,
     driverConfig: driverSelect.value ? readDriverConfig() : {},
@@ -235,36 +329,69 @@ form.addEventListener('submit', async (event) => {
       .map((l) => l.trim())
       .filter(Boolean),
   });
-  applyResult(result, 'Impostazioni salvate.');
+  applyResult(result, t(locale, 'ui.saved'));
 });
 
 checkButton.addEventListener('click', async () => {
   checkButton.disabled = true;
-  say(checkResult, 'Verifica in corso…');
+  say(checkResult, t(locale, 'ui.checking'));
   const result = await window.agent.check();
   say(checkResult, result.message, result.ok ? 'ok' : 'bad');
   checkButton.disabled = false;
 });
 
+testPrintButton.addEventListener('click', async () => {
+  testPrinting = true;
+  updateDeviceButtons();
+  say(testPrintResult, t(locale, 'ui.testPrinting'));
+  try {
+    const result = await window.agent.testPrint();
+    if (result.ok) say(testPrintResult, t(locale, 'ui.testPrintDone'), 'ok');
+    else say(testPrintResult, result.message, 'bad');
+  } catch {
+    say(testPrintResult, t(locale, 'main.operationFailed'), 'bad');
+  } finally {
+    testPrinting = false;
+    updateDeviceButtons();
+  }
+});
+
+rtButton.addEventListener('click', async () => {
+  rtReading = true;
+  updateDeviceButtons();
+  say(rtMessage, t(locale, 'ui.rtReading'));
+  try {
+    const result = await window.agent.rtStatus();
+    if (result.ok) renderRtStatus(result.value);
+    else {
+      rtLines.replaceChildren();
+      say(rtMessage, result.message, 'bad');
+    }
+  } catch {
+    rtLines.replaceChildren();
+    say(rtMessage, t(locale, 'main.operationFailed'), 'bad');
+  } finally {
+    rtReading = false;
+    updateDeviceButtons();
+  }
+});
+
 $('copy').addEventListener('click', async () => {
   await navigator.clipboard.writeText(tokenInput.value);
-  say(message, 'Token copiato.', 'ok');
+  say(message, t(locale, 'ui.tokenCopied'), 'ok');
 });
 
 $('regenerate').addEventListener('click', async () => {
-  if (
-    !confirm(
-      'Rigenerare il token? Il gestionale smetterà di funzionare finché non lo aggiorni.',
-    )
-  )
-    return;
+  if (!confirm(t(locale, 'ui.confirmRegenerate'))) return;
   applyResult(
     await window.agent.regenerateToken(),
-    'Nuovo token generato: aggiornalo nel gestionale.',
+    t(locale, 'ui.tokenRegenerated'),
   );
 });
 
 void (async () => {
   ports = await window.agent.listPorts();
-  render(await window.agent.getState());
+  const initial = await window.agent.getState();
+  applyLocale(initial.locale);
+  render(initial);
 })();

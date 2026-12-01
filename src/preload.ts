@@ -8,6 +8,8 @@ const api: AgentApi = {
   regenerateToken: () => ipcRenderer.invoke(IPC.regenerateToken),
   check: () => ipcRenderer.invoke(IPC.check),
   listPorts: () => ipcRenderer.invoke(IPC.listPorts),
+  testPrint: () => ipcRenderer.invoke(IPC.testPrint),
+  rtStatus: () => ipcRenderer.invoke(IPC.rtStatus),
 };
 
 contextBridge.exposeInMainWorld('agent', api);

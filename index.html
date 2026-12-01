@@ -7,12 +7,12 @@
       content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://localhost:*"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agent stampante fiscale</title>
+    <title data-i18n="app.name">Agent stampante fiscale</title>
   </head>
   <body>
     <main>
-      <h1>Agent stampante fiscale</h1>
-      <p class="muted">
+      <h1 data-i18n="app.name">Agent stampante fiscale</h1>
+      <p class="muted" data-i18n="ui.intro">
         Collega il gestionale al registratore telematico di questo computer.
       </p>
 
@@ -20,22 +20,59 @@
 
       <form id="form" novalidate>
         <fieldset>
-          <legend>Stampante</legend>
+          <legend data-i18n="ui.printer">Stampante</legend>
           <label>
-            Modello
+            <span data-i18n="ui.model">Modello</span>
             <select id="driver"></select>
           </label>
           <div id="driver-fields"></div>
           <div class="row">
-            <button type="button" id="check">Verifica collegamento</button>
+            <button type="button" id="check" data-i18n="ui.check">
+              Verifica collegamento
+            </button>
             <span id="check-result" role="status"></span>
           </div>
+          <div class="row">
+            <button
+              type="button"
+              id="test-print"
+              disabled
+              data-i18n="ui.testPrint"
+            >
+              Stampa di prova
+            </button>
+            <span id="test-print-result" role="status"></span>
+          </div>
+          <p class="muted small" data-i18n="ui.testPrintHint">
+            Stampa un breve documento non fiscale.
+          </p>
         </fieldset>
 
         <fieldset>
-          <legend>Collegamento con il gestionale</legend>
+          <legend data-i18n="ui.rtTitle">Stato registratore</legend>
+          <p class="muted small" data-i18n="ui.rtIntro">
+            Legge lo stato dal registratore telematico.
+          </p>
+          <div class="row">
+            <button
+              type="button"
+              id="rt-refresh"
+              disabled
+              data-i18n="ui.rtRefresh"
+            >
+              Aggiorna
+            </button>
+            <span id="rt-message" role="status"></span>
+          </div>
+          <ul id="rt-lines" aria-live="polite"></ul>
+        </fieldset>
+
+        <fieldset>
+          <legend data-i18n="ui.connection">
+            Collegamento con il gestionale
+          </legend>
           <label>
-            Porta dell'agent
+            <span data-i18n="ui.port">Porta dell'agent</span>
             <input
               id="port"
               type="number"
@@ -45,7 +82,9 @@
             />
           </label>
           <label>
-            Indirizzi del gestionale autorizzati (uno per riga)
+            <span data-i18n="ui.origins">
+              Indirizzi del gestionale autorizzati (uno per riga)
+            </span>
             <textarea
               id="origins"
               rows="3"
@@ -54,21 +93,25 @@
             ></textarea>
           </label>
           <label>
-            Token di accesso
+            <span data-i18n="ui.token">Token di accesso</span>
             <span class="row">
               <input id="token" type="text" readonly spellcheck="false" />
-              <button type="button" id="copy">Copia</button>
-              <button type="button" id="regenerate">Rigenera</button>
+              <button type="button" id="copy" data-i18n="ui.copy">Copia</button>
+              <button type="button" id="regenerate" data-i18n="ui.regenerate">
+                Rigenera
+              </button>
             </span>
           </label>
-          <p class="muted small">
+          <p class="muted small" data-i18n="ui.tokenNote">
             Il gestionale deve inviare il token in ogni richiesta.
             Rigenerandolo, quello vecchio smette di funzionare subito.
           </p>
         </fieldset>
 
         <div class="row">
-          <button type="submit" class="primary">Salva</button>
+          <button type="submit" class="primary" data-i18n="ui.save">
+            Salva
+          </button>
           <span id="message" role="status"></span>
         </div>
       </form>

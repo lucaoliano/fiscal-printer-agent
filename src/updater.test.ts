@@ -26,13 +26,24 @@ describe('canInstallNow', () => {
   });
 
   it('spiega il rifiuto in italiano', () => {
-    expect(installBlockedReason(IDLE)).toBeNull();
-    expect(installBlockedReason({ ...IDLE, commandInFlight: true })).toMatch(
-      /lavorando/,
-    );
-    expect(installBlockedReason({ ...IDLE, unknownOperations: 2 })).toMatch(
-      /esito ignoto/,
-    );
+    expect(installBlockedReason(IDLE, 'it')).toBeNull();
+    expect(
+      installBlockedReason({ ...IDLE, commandInFlight: true }, 'it'),
+    ).toMatch(/lavorando/);
+    expect(
+      installBlockedReason({ ...IDLE, unknownOperations: 2 }, 'it'),
+    ).toMatch(/esito ignoto/);
+  });
+});
+
+describe('messaggi in inglese', () => {
+  it('il rifiuto di riavviare è spiegato in inglese', () => {
+    expect(
+      installBlockedReason({ ...IDLE, commandInFlight: true }, 'en'),
+    ).toMatch(/printer is working/);
+    expect(
+      installBlockedReason({ ...IDLE, unknownOperations: 2 }, 'en'),
+    ).toMatch(/unknown outcome/);
   });
 });
 
@@ -144,6 +155,7 @@ describe('startUpdater', () => {
       platform: 'win32',
       arch: 'x64',
       version: '0.1.0',
+      locale: 'it',
       getActivity: () => activity,
       onChange: (s) => changes.push(s),
     });
@@ -239,12 +251,52 @@ describe('startUpdater', () => {
       platform: 'win32',
       arch: 'x64',
       version: '0.1.0',
+      locale: 'it',
       getActivity: () => activity,
     });
     fake.emit('update-downloaded');
     expect(updater.installNow().ok).toBe(false);
     activity = IDLE;
     expect(updater.installNow().ok).toBe(true);
+  });
+
+  it('checkNow controlla subito se fermo e supportato', () => {
+    const { fake, updater } = setup();
+    expect(updater.supported).toBe(true);
+    updater.checkNow();
+    expect(fake.checks).toBe(1);
+  });
+
+  it('checkNow non fa nulla se disattivato o con feed non configurabile', () => {
+    const off = setup(IDLE, false);
+    expect(off.updater.supported).toBe(false);
+    off.updater.checkNow();
+    expect(off.fake.checks).toBe(0);
+    const fake = new FakeAutoUpdater();
+    fake.failFeed = true;
+    const { updater } = setup(IDLE, true, fake);
+    updater.checkNow();
+    expect(fake.checks).toBe(0);
+  });
+
+  it.each([
+    ['controllo in corso', ['checking-for-update']],
+    ['download in corso', ['update-available']],
+    ['aggiornamento pronto', ['update-available', 'update-downloaded']],
+  ])('checkNow non fa nulla con %s', (_n, events) => {
+    const { fake, updater } = setup();
+    for (const e of events) fake.emit(e);
+    updater.checkNow();
+    expect(fake.checks).toBe(0);
+  });
+
+  it('checkNow non lancia se checkForUpdates lancia: avviso nel log, stato idle', () => {
+    const fake = new FakeAutoUpdater();
+    fake.failCheck = true;
+    const { updater } = setup(IDLE, true, fake);
+    expect(() => updater.checkNow()).not.toThrow();
+    expect(updater.status).toBe('idle');
+    expect(logs.some((l) => l.level === 'warn')).toBe(true);
   });
 
   it('stop ferma i controlli', () => {

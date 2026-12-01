@@ -1,4 +1,5 @@
 import type { MenuItemConstructorOptions } from 'electron';
+import { t, type Locale } from './agent/i18n';
 
 /**
  * Menu dell'applicazione. Un'app da tray non ha File/Visualizza/Aiuto: niente «Ricarica» né strumenti per sviluppatori
@@ -9,48 +10,48 @@ import type { MenuItemConstructorOptions } from 'electron';
 export function applicationMenuTemplate(
   platform: NodeJS.Platform,
   appName: string,
+  locale: Locale,
 ): MenuItemConstructorOptions[] | null {
   if (platform !== 'darwin') return null;
   return [
     {
       label: appName,
       submenu: [
-        { role: 'about', label: `Informazioni su ${appName}` },
+        { role: 'about', label: t(locale, 'menu.about', { appName }) },
         { type: 'separator' },
-        { role: 'hide', label: `Nascondi ${appName}` },
-        { role: 'hideOthers', label: 'Nascondi altre' },
-        { role: 'unhide', label: 'Mostra tutte' },
+        { role: 'hide', label: t(locale, 'menu.hide', { appName }) },
+        { role: 'hideOthers', label: t(locale, 'menu.hideOthers') },
+        { role: 'unhide', label: t(locale, 'menu.showAll') },
         { type: 'separator' },
-        { role: 'quit', label: `Esci da ${appName}` },
+        { role: 'quit', label: t(locale, 'menu.quit', { appName }) },
       ],
     },
     {
-      label: 'Modifica',
+      label: t(locale, 'menu.edit'),
       submenu: [
-        { role: 'undo', label: 'Annulla' },
-        { role: 'redo', label: 'Ripeti' },
+        { role: 'undo', label: t(locale, 'menu.undo') },
+        { role: 'redo', label: t(locale, 'menu.redo') },
         { type: 'separator' },
-        { role: 'cut', label: 'Taglia' },
-        { role: 'copy', label: 'Copia' },
-        { role: 'paste', label: 'Incolla' },
-        { role: 'selectAll', label: 'Seleziona tutto' },
+        { role: 'cut', label: t(locale, 'menu.cut') },
+        { role: 'copy', label: t(locale, 'menu.copy') },
+        { role: 'paste', label: t(locale, 'menu.paste') },
+        { role: 'selectAll', label: t(locale, 'menu.selectAll') },
       ],
     },
   ];
 }
 
 /** Menu del tasto destro nei campi di testo (in Electron su Windows quello nativo non c'è). */
-export function editableContextMenuTemplate(flags: {
-  canCut: boolean;
-  canCopy: boolean;
-  canPaste: boolean;
-}): MenuItemConstructorOptions[] {
+export function editableContextMenuTemplate(
+  flags: { canCut: boolean; canCopy: boolean; canPaste: boolean },
+  locale: Locale,
+): MenuItemConstructorOptions[] {
   return [
-    { role: 'cut', label: 'Taglia', enabled: flags.canCut },
-    { role: 'copy', label: 'Copia', enabled: flags.canCopy },
-    { role: 'paste', label: 'Incolla', enabled: flags.canPaste },
+    { role: 'cut', label: t(locale, 'menu.cut'), enabled: flags.canCut },
+    { role: 'copy', label: t(locale, 'menu.copy'), enabled: flags.canCopy },
+    { role: 'paste', label: t(locale, 'menu.paste'), enabled: flags.canPaste },
     { type: 'separator' },
-    { role: 'selectAll', label: 'Seleziona tutto' },
+    { role: 'selectAll', label: t(locale, 'menu.selectAll') },
   ];
 }
 

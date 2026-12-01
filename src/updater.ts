@@ -1,4 +1,5 @@
 import type { AgentActivity, AgentLogger } from './agent/agent';
+import { t, type Locale } from './agent/i18n';
 
 /** Intervallo tra due controlli degli aggiornamenti. */
 export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -17,12 +18,15 @@ export function canInstallNow(activity: AgentActivity): boolean {
   );
 }
 
-/** Motivo, in italiano, per cui adesso non si può riavviare; `null` se si può. */
-export function installBlockedReason(activity: AgentActivity): string | null {
+/** Motivo, nella lingua richiesta, per cui adesso non si può riavviare; `null` se si può. */
+export function installBlockedReason(
+  activity: AgentActivity,
+  locale: Locale,
+): string | null {
   if (canInstallNow(activity)) return null;
   if (activity.commandInFlight || activity.runningOperations > 0)
-    return "Il registratore sta lavorando: riprova tra poco, oppure chiudi l'agent quando hai finito.";
-  return 'Ci sono operazioni con esito ignoto: riconciliale dal gestionale, poi riprova. Intanto l’aggiornamento si installa al prossimo avvio.';
+    return t(locale, 'updater.busy');
+  return t(locale, 'updater.unknownOperations');
 }
 
 export interface UpdateSupportInput {
@@ -93,6 +97,8 @@ export interface UpdaterOptions {
   platform: NodeJS.Platform;
   arch: string;
   version: string;
+  /** Lingua dei messaggi mostrati all'utente. */
+  locale: Locale;
   getActivity: () => AgentActivity;
   /** Chiamata a ogni cambio di stato (per ridisegnare il menu della tray). */
   onChange?: (status: UpdateStatus) => void;
@@ -100,8 +106,12 @@ export interface UpdaterOptions {
 
 export interface Updater {
   readonly status: UpdateStatus;
+  /** `true` se i controlli sono attivi (aggiornamenti supportati e feed configurato). */
+  readonly supported: boolean;
   /** Riavvia e installa se l'agent è fermo; altrimenti rifiuta con un messaggio per l'utente. */
   installNow(): { ok: true } | { ok: false; message: string };
+  /** Controllo su richiesta (voce della tray). Non lancia mai; non fa nulla se un controllo, un download o un aggiornamento pronto c'è già. */
+  checkNow(): void;
   stop(): void;
 }
 
@@ -117,6 +127,19 @@ export function startUpdater(options: UpdaterOptions): Updater {
   let firstCheck: ReturnType<typeof setTimeout> | undefined;
   let periodic: ReturnType<typeof setInterval> | undefined;
   let lastError = '';
+  let configured = false;
+
+  // Un controllo sicuro: mai con un aggiornamento in corso o già scaricato, mai con un errore che esce.
+  // Quello periodico riparte anche da 'checking', così un controllo rimasto appeso non blocca tutto.
+  const check = () => {
+    if (!configured || status === 'ready' || status === 'downloading') return;
+    try {
+      autoUpdater.checkForUpdates();
+    } catch (e) {
+      logger.warn('Controllo aggiornamenti non riuscito', { error: String(e) });
+      setStatus('idle');
+    }
+  };
 
   const setStatus = (next: UpdateStatus) => {
     status = next;
@@ -127,10 +150,19 @@ export function startUpdater(options: UpdaterOptions): Updater {
     get status() {
       return status;
     },
+    get supported() {
+      return configured;
+    },
     installNow() {
       if (status !== 'ready')
-        return { ok: false, message: 'Nessun aggiornamento pronto.' };
-      const blocked = installBlockedReason(options.getActivity());
+        return {
+          ok: false,
+          message: t(options.locale, 'updater.nothingReady'),
+        };
+      const blocked = installBlockedReason(
+        options.getActivity(),
+        options.locale,
+      );
       if (blocked !== null) {
         logger.info('Riavvio per aggiornamento rimandato: agent occupato');
         return { ok: false, message: blocked };
@@ -144,11 +176,13 @@ export function startUpdater(options: UpdaterOptions): Updater {
         });
         return {
           ok: false,
-          message:
-            'Non riesco a riavviare per aggiornare: l’aggiornamento si installerà al prossimo avvio.',
+          message: t(options.locale, 'updater.restartFailed'),
         };
       }
       return { ok: true };
+    },
+    checkNow() {
+      if (status === 'idle') check();
     },
     stop() {
       clearTimeout(firstCheck);
@@ -198,16 +232,7 @@ export function startUpdater(options: UpdaterOptions): Updater {
     return updater;
   }
 
-  const check = () => {
-    // Con un aggiornamento già scaricato o in download non serve ricontrollare.
-    if (status === 'ready' || status === 'downloading') return;
-    try {
-      autoUpdater.checkForUpdates();
-    } catch (e) {
-      logger.warn('Controllo aggiornamenti non riuscito', { error: String(e) });
-      setStatus('idle');
-    }
-  };
+  configured = true;
   firstCheck = setTimeout(check, FIRST_CHECK_DELAY_MS);
   periodic = setInterval(check, CHECK_INTERVAL_MS);
   // I timer non devono tenere vivo il processo.
