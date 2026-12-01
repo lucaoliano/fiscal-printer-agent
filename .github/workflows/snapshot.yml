@@ -1,0 +1,57 @@
+name: Snapshot
+
+# Manual run (Actions > Snapshot > Run workflow). Builds unofficial, unsigned installers and keeps them as CI artifacts.
+# It never creates a GitHub Release or a tag, so the auto-updater (update.electronjs.org) never offers these builds to shops.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+
+      # Stamp "<base>-snapshot<run number>" (not committed). Squirrel.Windows needs a NuGet-safe version: electron-winstaller's
+      # convertVersion() drops "+build" metadata and removes dots from the prerelease part, so a plain alphanumeric label such
+      # as "snapshot42" survives unchanged. The short commit SHA goes in the artifact name instead of the version.
+      - name: Stamp the snapshot version
+        id: version
+        shell: bash
+        run: |
+          base="$(node -p "require('./package.json').version")"
+          npm version "$base-snapshot${{ github.run_number }}" --no-git-tag-version
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # Unsigned on purpose: no signing secrets are passed to this step, and nothing is published.
+      - run: npx electron-forge make
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fiscal-printer-agent-${{ runner.os }}-${{ steps.version.outputs.version }}-${{ steps.version.outputs.sha }}
+          path: out/make/**
+          retention-days: 14
+          if-no-files-found: error

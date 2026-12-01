@@ -138,9 +138,10 @@ const config: ForgeConfig = {
   ],
   publishers: [
     // Le release si pubblicano dal workflow `release.yml` (token GITHUB_TOKEN); i tag con «-» sono prerelease.
+    // Bozza (draft): il publisher riusa la stessa bozza per il secondo sistema operativo; l'ultimo job del workflow la pubblica.
     new PublisherGitHub({
       repository: { owner: 'lucaoliano', name: 'fiscal-printer-agent' },
-      draft: false,
+      draft: true,
       prerelease: /-/.test(process.env.GITHUB_REF_NAME ?? ''),
       generateReleaseNotes: true,
     }),

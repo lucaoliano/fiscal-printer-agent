@@ -1,6 +1,8 @@
 name: Release
 
 # Push a tag such as v0.1.0 (or v0.2.0-beta.1 for a prerelease). The tag must match package.json "version".
+# The GitHub Release is created as a draft and stays a draft until both OS jobs succeed; only then the last job publishes it.
+# If a job fails, the draft is left for inspection: fix and re-run the failed jobs, or delete the draft and the tag.
 on:
   push:
     tags: ['v*']
@@ -8,11 +10,16 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
+    timeout-minutes: 60
     strategy:
       fail-fast: false
-      # One OS at a time: both jobs attach files to the same GitHub Release, so they must not race to create it.
+      # One OS at a time: both jobs attach files to the same draft GitHub Release, so they must not race to create it.
       max-parallel: 1
       matrix:
         os: [windows-latest, macos-latest]
@@ -22,8 +29,10 @@ jobs:
       HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 != '' }}
       HAS_MACOS_CERT: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 != '' }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -80,3 +89,16 @@ jobs:
       - run: npx electron-forge publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Runs only when every matrix job succeeded: turns the draft into a public release (the prerelease flag stays as set by Forge).
+  publish:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
