@@ -110,7 +110,9 @@ printer library reports them and are not translated.
     "lottery": true,
     "xReport": true,
     "testPrint": true,
-    "rtStatus": true
+    "rtStatus": true,
+    "voucher": true,
+    "nonFiscal": true
   },
   "agentVersion": "0.1.0",
   "apiVersion": 1
@@ -206,7 +208,7 @@ The journal (`journal.jsonl` in the data folder) survives restarts; an operation
 - `lines`: 1 to 200. `description` 1-200 printable characters; `quantity` > 0, at most 99999, at most 3 decimals;
   `unitPriceCents` integer 1 to 99999999 (VAT included); `vatRatePercent` 0 to 100, at most 2 decimals.
 - Total = sum of `round(quantity * unitPriceCents)` per line, between 1 and 99999999.
-- `payments`: 1 to 8, `method` is `cash`, `card` or `other`, `amountCents` integer >= 1. Payments must cover the total; a payment
+- `payments`: 1 to 8, `method` is `cash`, `card`, `voucher` (only if `capabilities.voucher`) or `other`, `amountCents` integer >= 1. Payments must cover the total; a payment
   before the last must not already reach the total; an excess is allowed only as change on a final `cash` payment. The agent
   orders non-cash payments first, cash last.
 - `lotteryCode` (optional): 8 uppercase alphanumerics. `fiscalCode` (optional): 16 uppercase alphanumerics (format only).
@@ -285,6 +287,28 @@ it is serialized with every other command, and it is journaled with `kind: "test
 definite (`not_sent` / `rejected`, never `unknown`): nothing fiscal can have been issued, and the agent closes a non-fiscal
 document left open before the next command. `501 UNSUPPORTED` if the printer cannot do it (`capabilities.testPrint` is `false`).
 
+### `POST /api/v1/non-fiscal`
+
+Prints a **non-fiscal** document with text chosen by the web app (for example a gift receipt without prices, or the receipt
+of a gift voucher). It never touches fiscal totals. Only if `capabilities.nonFiscal`.
+
+```json
+{
+  "lines": ["SCONTRINO REGALO", "Montatura", "Cambio entro il 15/02/2026"],
+  "barcode": "2900000000018"
+}
+```
+
+- `lines`: 1 to 100 texts of 1-200 printable characters (no control characters, so no escape sequences). The driver wraps them
+  to the printer's columns and replaces characters outside ASCII (accents are removed, typographic quotes and the euro sign
+  are transliterated, anything else becomes `?`).
+- `barcode` (optional): an EAN-13 code, 13 digits with a correct check digit, printed after the text with its digits below.
+
+Response: `{ "printedAt": "2026-01-15T10:30:00.000Z" }`. It is an idempotent operation like the others: one key prints at most
+once; it is journaled with `kind: "non-fiscal"` (the journal never stores the text). A failure is always reported as definite
+(`not_sent` / `rejected`, never `unknown`): nothing fiscal can have been issued. Part of the paper may nevertheless have come
+out, so repeating after a failure can leave a second, incomplete or identical copy. `501 UNSUPPORTED` if the printer cannot do it.
+
 ## Operations journal
 
 ### `GET /api/v1/operations/{key}`
@@ -301,7 +325,7 @@ document left open before the next command. `501 UNSUPPORTED` if the printer can
 }
 ```
 
-`kind`: `receipt`, `refund`, `void`, `z-report`, `x-report`, `test-print`. `status`: `running`, `unknown`, `completed`, `failed`.
+`kind`: `receipt`, `refund`, `void`, `z-report`, `x-report`, `test-print`, `non-fiscal`. `status`: `running`, `unknown`, `completed`, `failed`.
 `result` is present when completed (or resolved as printed); `error` when failed or unknown.
 
 ### `POST /api/v1/operations/{key}/resolve`

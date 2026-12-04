@@ -885,3 +885,97 @@ describe('lettura dei valori del registratore', () => {
     ).toEqual({ application: null, http: null, xml: '000' });
   });
 });
+
+describe('CustomDriver.printReceipt con buono', () => {
+  const split: ReceiptRequest = {
+    ...receipt,
+    payments: [
+      { method: 'voucher', amountCents: 3000 },
+      { method: 'cash', amountCents: 10000 },
+    ],
+  };
+
+  it('il buono va sulla forma di pagamento programmata, prima dei contanti', async () => {
+    const t = new ScriptedTransport();
+    const d = driverWith(t, {
+      connection: tcp,
+      protocol: 'custom',
+      voucherPaymentId: 5,
+    });
+    await d.connect();
+    await d.printReceipt(split, ctx);
+    const pay = t.commands.filter((c) => /^300[47]/.test(c));
+    expect(pay).toHaveLength(2);
+    expect(pay[0]).toMatch(/^30070500.*Buono.*000003000$/);
+    expect(pay[1].startsWith('3004')).toBe(true);
+  });
+
+  it('senza forma di pagamento configurata: rifiutato prima di aprire lo scontrino', async () => {
+    const t = new ScriptedTransport();
+    const d = driverWith(t);
+    await d.connect();
+    await expect(d.printReceipt(split, ctx)).rejects.toMatchObject({
+      code: 'VALIDATION',
+      outcome: 'not_sent',
+    });
+    expect(t.commands.some((c) => c.startsWith('33011'))).toBe(false);
+  });
+
+  it.each([0, 11, 'x'])(
+    'indice del buono non valido: %j',
+    (voucherPaymentId) => {
+      expect(() =>
+        createCustomDescriptor().parseConfig({
+          host: '10.0.0.1',
+          voucherPaymentId,
+        }),
+      ).toThrow();
+    },
+  );
+});
+
+describe('CustomDriver.printNonFiscal', () => {
+  const lines = [
+    'SCONTRINO REGALO',
+    'Occhiale da sole “Aviatore” – montatura in metallo con lenti polarizzate',
+    'Cambio entro il 03/01/2027',
+  ];
+
+  it('stampa righe adattate e codice a barre in un documento non fiscale, senza comandi fiscali', async () => {
+    const t = new ScriptedTransport();
+    const d = driverWith(t);
+    await d.connect();
+    await d.printNonFiscal({ lines, barcode: '2900000000018' }, ctx);
+    const begin = t.commands.indexOf('40011');
+    const end = t.commands.lastIndexOf('4004');
+    const barcode = t.commands.findIndex((c) => c.startsWith('3023'));
+    expect(begin).toBeGreaterThanOrEqual(0);
+    expect(barcode).toBeGreaterThan(begin);
+    expect(end).toBeGreaterThan(barcode);
+    expect(t.commands[barcode]).toContain('2900000000018');
+    const texts = printedTexts(t);
+    expect(texts.every((l) => l.length <= 32)).toBe(true);
+    expect(texts.join(' ')).toContain('"Aviatore" - montatura');
+    expect(
+      t.commands.filter((c) => /^(3301|3004|3007|3011|2002|2001|2003)/.test(c)),
+    ).toEqual([]);
+  });
+
+  it('senza codice a barre non ne stampa', async () => {
+    const t = new ScriptedTransport();
+    const d = driverWith(t);
+    await d.connect();
+    await d.printNonFiscal({ lines }, ctx);
+    expect(t.commands.some((c) => c.startsWith('3023'))).toBe(false);
+  });
+
+  it('una riga rifiutata: documento chiuso e mai esito ignoto', async () => {
+    const t = new ScriptedTransport({ '4003': { error: 9 } });
+    const d = driverWith(t);
+    await d.connect();
+    await expect(d.printNonFiscal({ lines }, ctx)).rejects.toMatchObject({
+      outcome: 'rejected',
+    });
+    expect(t.commands.at(-1)).toBe('4004');
+  });
+});

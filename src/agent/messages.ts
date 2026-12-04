@@ -72,6 +72,10 @@ export const MESSAGES = {
     it: "L'eccedenza sul totale può essere solo resto di un pagamento in contanti.",
     en: 'Any amount above the total can only be change from a cash payment.',
   },
+  'validation.barcode': {
+    it: 'barcode: serve un codice EAN-13 di 13 cifre con la cifra di controllo corretta.',
+    en: 'barcode: a 13-digit EAN-13 code with a correct check digit is required.',
+  },
   'validation.lotteryCode': {
     it: 'lotteryCode: servono 8 caratteri alfanumerici maiuscoli.',
     en: 'lotteryCode: 8 uppercase letters or digits are required.',
@@ -168,6 +172,10 @@ export const MESSAGES = {
   'http.capabilityTestPrint': {
     it: 'la stampa di prova',
     en: 'the test print',
+  },
+  'http.capabilityNonFiscal': {
+    it: 'i documenti non fiscali',
+    en: 'non-fiscal documents',
   },
   'http.capabilityRtStatus': {
     it: 'la lettura dello stato del registratore',
@@ -289,6 +297,10 @@ export const MESSAGES = {
     it: 'Forma di pagamento «carta» (1-10)',
     en: 'Payment method «card» (1-10)',
   },
+  'custom.field.voucherPayment': {
+    it: 'Forma di pagamento «buono o gift card» (1-10)',
+    en: 'Payment method «voucher or gift card» (1-10)',
+  },
   'custom.field.otherPayment': {
     it: 'Forma di pagamento «altro» (1-10)',
     en: 'Payment method «other» (1-10)',
@@ -296,6 +308,10 @@ export const MESSAGES = {
   'custom.name.cardPayment': {
     it: 'Forma di pagamento «carta»',
     en: 'Payment method «card»',
+  },
+  'custom.name.voucherPayment': {
+    it: 'Forma di pagamento «buono»',
+    en: 'Payment method «voucher»',
   },
   'custom.name.otherPayment': {
     it: 'Forma di pagamento «altro»',
@@ -388,6 +404,10 @@ export const MESSAGES = {
   'custom.cardNotConfigured': {
     it: 'Pagamento con carta non configurato: indica nelle impostazioni la forma di pagamento programmata nella stampante.',
     en: 'Card payment not set up: give in the settings the payment method programmed in the printer.',
+  },
+  'custom.voucherNotConfigured': {
+    it: 'Pagamento con buono non configurato: indica nelle impostazioni la forma di pagamento programmata nella stampante.',
+    en: 'Voucher payment not set up: give in the settings the payment method programmed in the printer.',
   },
   'custom.otherNotConfigured': {
     it: 'Pagamento altro non configurato: indica nelle impostazioni la forma di pagamento programmata nella stampante.',

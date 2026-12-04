@@ -41,7 +41,7 @@ impostazione predefinita, in inglese se la richiesta invia `Accept-Language: en`
 | Modello di stampante  | Per ora «Custom RT».                                                                                                                                                                                                                                |
 | Collegamento          | Ethernet (indirizzo IP e porta, predefinita 9100) oppure seriale/USB (porta e velocità).                                                                                                                                                            |
 | **Protocollo**        | `Custom` o `Custom DLL`. Deve essere lo stesso programmato nella stampante, menu (910) PARAMETRI COMUNICAZ. → PROTOCOLLO. Custom DLL è sperimentale.                                                                                                |
-| Forme di pagamento    | Facoltative: numeri (1-10) programmati nella stampante per «carta» e «altro».                                                                                                                                                                       |
+| Forme di pagamento    | Facoltative: numeri (1-10) programmati nella stampante per «carta», «buono o gift card» e «altro».                                                                                                                                                  |
 | Porta dell'agent      | Predefinita `47821`, da 1024 a 65535.                                                                                                                                                                                                               |
 | Indirizzi autorizzati | Indirizzi dell'applicazione web che possono chiamare l'agent da un browser, uno per riga, es. `https://app.example.com` (solo https; http solo per `localhost`). Vuoto in partenza: nessun browser può chiamare l'agent finché non ne aggiungi uno. |
 | Token di accesso      | Segreto casuale che l'applicazione web invia come `Authorization: Bearer <token>`. Rigenerandolo, il vecchio smette subito di funzionare.                                                                                                           |
@@ -76,7 +76,7 @@ istruzioni di elaborazione. L'import riparte dai valori salvati nei campi della 
 
 ## API locale
 
-In sintesi: `GET /api/v1/health | info | status | rt-status`, `POST /api/v1/receipt | refund | void | z-report | x-report | test-print`,
+In sintesi: `GET /api/v1/health | info | status | rt-status`, `POST /api/v1/receipt | refund | void | z-report | x-report | test-print | non-fiscal`,
 `GET /api/v1/operations/{key}`, `POST /api/v1/operations/{key}/resolve`. Riferimento completo: [docs/api.md](docs/api.md)
 (in inglese).
 

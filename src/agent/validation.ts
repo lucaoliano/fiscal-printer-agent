@@ -1,5 +1,6 @@
 import type {
   DocumentReference,
+  NonFiscalRequest,
   PaymentMethod,
   ReceiptLine,
   ReceiptPayment,
@@ -26,7 +27,13 @@ const MAX_PAYMENTS = 8;
 const MAX_AMOUNT_CENTS = 99_999_999;
 const MAX_QUANTITY = 99_999;
 const MAX_TEXT = 200;
-const PAYMENT_METHODS: readonly PaymentMethod[] = ['cash', 'card', 'other'];
+const PAYMENT_METHODS: readonly PaymentMethod[] = [
+  'cash',
+  'card',
+  'voucher',
+  'other',
+];
+const MAX_NON_FISCAL_LINES = 100;
 
 type Obj = Record<string, unknown>;
 
@@ -289,6 +296,28 @@ export function parseVoidRequest(body: unknown): VoidRequest {
   const o = obj(body, REQUEST);
   noUnknownKeys(o, ['reference'], REQUEST);
   return { reference: reference(o.reference) };
+}
+
+function ean13(value: unknown): string {
+  if (typeof value !== 'string' || !/^[0-9]{13}$/.test(value))
+    throw new ValidationError(msg('validation.barcode'));
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(value[i]) * (i % 2 === 0 ? 1 : 3);
+  if ((10 - (sum % 10)) % 10 !== Number(value[12]))
+    throw new ValidationError(msg('validation.barcode'));
+  return value;
+}
+
+export function parseNonFiscalRequest(body: unknown): NonFiscalRequest {
+  const o = obj(body, REQUEST);
+  noUnknownKeys(o, ['lines', 'barcode'], REQUEST);
+  const request: NonFiscalRequest = {
+    lines: array(o.lines, 'lines', 1, MAX_NON_FISCAL_LINES).map((t, i) =>
+      text(t, `lines[${i}]`),
+    ),
+  };
+  if (o.barcode !== undefined) request.barcode = ean13(o.barcode);
+  return request;
 }
 
 export function parseEmptyRequest(body: unknown): null {

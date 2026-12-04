@@ -6,6 +6,8 @@ import type {
   DriverDescriptor,
   ExecContext,
   FiscalPrinterDriver,
+  NonFiscalRequest,
+  NonFiscalResult,
   ReceiptRequest,
   ReceiptResult,
   RtStatus,
@@ -29,7 +31,10 @@ export class FakeDriver implements FiscalPrinterDriver {
     xReport: true,
     testPrint: true,
     rtStatus: true,
+    voucher: true,
+    nonFiscal: true,
   };
+  nonFiscals: NonFiscalRequest[] = [];
   printed: ReceiptRequest[] = [];
   connects = 0;
   failConnect = false;
@@ -97,6 +102,15 @@ export class FakeDriver implements FiscalPrinterDriver {
       throw e;
     }
     this.testPrints.push(ctx);
+    return { printedAt: '2026-01-15T10:30:00.000Z' };
+  }
+  async printNonFiscal(request: NonFiscalRequest): Promise<NonFiscalResult> {
+    if (this.nextError) {
+      const e = this.nextError;
+      this.nextError = null;
+      throw e;
+    }
+    this.nonFiscals.push(request);
     return { printedAt: '2026-01-15T10:30:00.000Z' };
   }
   async getRtStatus(): Promise<RtStatus> {

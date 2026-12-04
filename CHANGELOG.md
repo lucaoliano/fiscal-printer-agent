@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Non-fiscal documents with text chosen by the web app: `POST /api/v1/non-fiscal` (lines plus an optional EAN-13 barcode,
+  idempotent, journaled as `non-fiscal`) and the `nonFiscal` capability. Not yet tried on a real printer.
+- Voucher payments on receipts: payment method `voucher`, a «Payment method «voucher or gift card»» setting (1-10) and the
+  `voucher` capability.
 - Non-fiscal test print: `POST /api/v1/test-print` (idempotent, journaled as `test-print`) and a «Stampa di prova» /
   «Test print» button in the settings window. It prints fixed text only (no customer data) and never touches fiscal
   totals. New capabilities `testPrint` and `rtStatus` in `GET /api/v1/info`.

@@ -33,6 +33,10 @@ export interface DriverCapabilities {
   testPrint: boolean;
   /** Lettura dello stato del registratore telematico (`getRtStatus`). */
   rtStatus: boolean;
+  /** Buono (gift card, buono da reso) come forma di pagamento. */
+  voucher: boolean;
+  /** Documento non fiscale con testo scelto dal gestionale (`printNonFiscal`). */
+  nonFiscal: boolean;
 }
 
 export interface ReceiptLine {
@@ -44,7 +48,7 @@ export interface ReceiptLine {
   vatRatePercent: number;
 }
 
-export type PaymentMethod = 'cash' | 'card' | 'other';
+export type PaymentMethod = 'cash' | 'card' | 'voucher' | 'other';
 
 export interface ReceiptPayment {
   method: PaymentMethod;
@@ -107,6 +111,18 @@ export interface TestPrintResult {
   printedAt: string;
 }
 
+/** Documento non fiscale (scontrino regalo, ricevuta di un buono): testo semplice e, se serve, un codice a barre in calce. */
+export interface NonFiscalRequest {
+  lines: string[];
+  /** Codice EAN-13 (13 cifre, cifra di controllo verificata). */
+  barcode?: string;
+}
+
+export interface NonFiscalResult {
+  /** ISO 8601, ora dell'agent al momento della stampa. */
+  printedAt: string;
+}
+
 /**
  * Stato del registratore telematico. Ogni lettura è indipendente: `null` = non letta o non interpretabile.
  * Nessun testo grezzo del registratore arriva fin qui.
@@ -155,6 +171,11 @@ export interface FiscalPrinterDriver {
   printXReport(ctx: ExecContext): Promise<void>;
   /** Presente solo se `capabilities.testPrint`. */
   testPrint?(ctx: TestPrintContext): Promise<TestPrintResult>;
+  /** Presente solo se `capabilities.nonFiscal`. Non emette nulla di fiscale: gli errori non sono mai «esito ignoto». */
+  printNonFiscal?(
+    request: NonFiscalRequest,
+    ctx: ExecContext,
+  ): Promise<NonFiscalResult>;
   /** Presente solo se `capabilities.rtStatus`. Lancia solo se nessuna lettura è riuscita. */
   getRtStatus?(): Promise<RtStatus>;
 }

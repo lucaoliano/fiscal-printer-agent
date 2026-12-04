@@ -26,6 +26,7 @@ import type { HttpSettings } from './settings';
 import {
   ValidationError,
   parseEmptyRequest,
+  parseNonFiscalRequest,
   parseReceiptRequest,
   parseRefundRequest,
   parseVoidRequest,
@@ -146,6 +147,17 @@ const OPERATIONS: Record<string, Operation> = {
       );
       await driver.printXReport({ idempotencyKey: key });
       return {};
+    },
+  ),
+  [`${API}/non-fiscal`]: operation(
+    'non-fiscal',
+    parseNonFiscalRequest,
+    (driver, request, key) => {
+      requireCapability(
+        driver.capabilities.nonFiscal && driver.printNonFiscal !== undefined,
+        msg('http.capabilityNonFiscal'),
+      );
+      return driver.printNonFiscal!(request, { idempotencyKey: key });
     },
   ),
   [`${API}/test-print`]: operation(

@@ -1063,3 +1063,89 @@ describe('/status: giornale', () => {
     });
   });
 });
+
+describe('POST /non-fiscal', () => {
+  const body = {
+    lines: ['SCONTRINO REGALO', 'Montatura'],
+    barcode: '2900000000018',
+  };
+  const print = (key: string, b: unknown = body) =>
+    call('/non-fiscal', { body: b, key });
+
+  it('stampa una volta sola per chiave', async () => {
+    expect((await print('regalo-0001')).status).toBe(200);
+    const again = await print('regalo-0001');
+    expect(again.res.headers.get('idempotent-replay')).toBe('true');
+    expect(driver.nonFiscals).toEqual([body]);
+  });
+
+  it('la stessa chiave con altro contenuto è rifiutata', async () => {
+    await print('regalo-0002');
+    const r = await print('regalo-0002', { lines: ['altro'] });
+    expect(r.status).toBe(422);
+    expect(driver.nonFiscals).toHaveLength(1);
+  });
+
+  it.each([
+    [{}],
+    [{ lines: [] }],
+    [{ lines: Array(101).fill('x') }],
+    [{ lines: ['x'.repeat(201)] }],
+    [{ lines: [''] }],
+    [{ lines: [7] }],
+    [{ lines: ['a\u001b|cAb'] }],
+    [{ lines: ['a\nb'] }],
+    [{ lines: ['a'], barcode: '2900000000019' }],
+    [{ lines: ['a'], barcode: '290000000001' }],
+    [{ lines: ['a'], barcode: 2900000000018 }],
+    [{ lines: ['a'], other: true }],
+    ['{'],
+  ])('rifiuta %j senza stampare', async (b) => {
+    expect((await print('regalo-0003', b)).status).toBe(400);
+    expect(driver.nonFiscals).toHaveLength(0);
+  });
+
+  it('richiede token e origine autorizzata', async () => {
+    expect(
+      (await call('/non-fiscal', { body, key: 'regalo-0004', token: null }))
+        .status,
+    ).toBe(401);
+    expect(
+      (
+        await call('/non-fiscal', {
+          body,
+          key: 'regalo-0004',
+          headers: { Origin: 'https://evil.example' },
+        })
+      ).status,
+    ).toBe(403);
+    expect(driver.nonFiscals).toHaveLength(0);
+  });
+
+  it('driver senza la capacità: 501', async () => {
+    driver.capabilities.nonFiscal = false;
+    expect((await print('regalo-0005')).status).toBe(501);
+    driver.capabilities.nonFiscal = true;
+  });
+
+  it('/info elenca le capacità', async () => {
+    expect((await call('/info')).json.capabilities).toMatchObject({
+      voucher: true,
+      nonFiscal: true,
+    });
+  });
+});
+
+describe('POST /receipt con buono', () => {
+  it('il metodo «voucher» è accettato', async () => {
+    const r = await call('/receipt', {
+      body: {
+        ...receipt,
+        payments: [{ method: 'voucher', amountCents: 13000 }],
+      },
+      key: 'vendita-7001',
+    });
+    expect(r.status).toBe(200);
+    expect(driver.printed[0].payments[0].method).toBe('voucher');
+  });
+});

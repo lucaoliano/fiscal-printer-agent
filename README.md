@@ -42,7 +42,7 @@ sends `Accept-Language: en` (see [docs/api.md](docs/api.md)).
 | Printer model   | Currently «Custom RT».                                                                                                                                                                                               |
 | Connection      | Ethernet (IP address and port, default 9100) or serial/USB (port and baud rate).                                                                                                                                     |
 | **Protocollo**  | `Custom` or `Custom DLL`. It must be the same value programmed in the printer, menu (910) PARAMETRI COMUNICAZ. → PROTOCOLLO. Custom DLL is experimental.                                                             |
-| Payment ids     | Optional: payment form numbers (1-10) programmed in the printer for «card» and «other».                                                                                                                              |
+| Payment ids     | Optional: payment form numbers (1-10) programmed in the printer for «card», «voucher or gift card» and «other».                                                                                                      |
 | Agent port      | Default `47821`, range 1024-65535.                                                                                                                                                                                   |
 | Allowed origins | Web app addresses allowed to call the agent from a browser, one per line, e.g. `https://app.example.com` (https only; http only for `localhost`). Empty by default: no browser can call the agent until you add one. |
 | Access token    | Random secret that the web app sends as `Authorization: Bearer <token>`. Regenerating it invalidates the old one immediately.                                                                                        |
@@ -77,7 +77,7 @@ refused. Importing starts again from the saved values in the printer fields: uns
 
 ## Local API
 
-Summary: `GET /api/v1/health | info | status | rt-status`, `POST /api/v1/receipt | refund | void | z-report | x-report | test-print`,
+Summary: `GET /api/v1/health | info | status | rt-status`, `POST /api/v1/receipt | refund | void | z-report | x-report | test-print | non-fiscal`,
 `GET /api/v1/operations/{key}`, `POST /api/v1/operations/{key}/resolve`. Full reference: [docs/api.md](docs/api.md).
 
 ```sh

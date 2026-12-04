@@ -486,3 +486,20 @@ describe('EmulatedPrinter come dipendenza', () => {
     expect(new EmulatedPrinter().snapshot().receiptNumber).toBe(0);
   });
 });
+
+describe('CustomDriver contro l’emulatore: documento non fiscale', () => {
+  it('righe e codice a barre senza emettere documenti, e la vendita dopo riesce', async () => {
+    const { emu, driver } = await start();
+    const before = emu.snapshot();
+    await driver.printNonFiscal(
+      { lines: ['SCONTRINO REGALO', 'Montatura'], barcode: '2900000000018' },
+      ctx,
+    );
+    expect(emu.documents).toHaveLength(0);
+    expect(emu.snapshot()).toEqual(before);
+    expect(emu.unknownCommands).toEqual([]);
+    expect(emu.commandLog.some((c) => c.startsWith('3023'))).toBe(true);
+    await driver.printReceipt(receipt, ctx);
+    expect(emu.documents).toHaveLength(1);
+  });
+});

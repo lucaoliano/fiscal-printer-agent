@@ -5,6 +5,7 @@ import {
   CustomOperationNotAllowedError,
   CustomProtocolError,
   CustomTimeoutError,
+  Esc,
   type FiscalItem,
   type PrinterLogger,
 } from '@lucaoliano/custom-fiscal-printer';
@@ -20,6 +21,8 @@ import {
   type DriverLogger,
   type ExecContext,
   type FiscalPrinterDriver,
+  type NonFiscalRequest,
+  type NonFiscalResult,
   type ReceiptLine,
   type ReceiptPayment,
   type ReceiptRequest,
@@ -51,6 +54,8 @@ export interface CustomDriverConfig {
   protocol: CustomProtocol;
   /** Indice (1..10) della forma di pagamento «carta» programmata nella stampante. Senza, la carta è rifiutata. */
   cardPaymentId?: number;
+  /** Indice (1..10) della forma di pagamento «buono» (gift card, buono da reso). Senza, il buono è rifiutato. */
+  voucherPaymentId?: number;
   /** Indice (1..10) della forma di pagamento usata per «altro». Senza, «altro» è rifiutato. */
   otherPaymentId?: number;
 }
@@ -240,6 +245,8 @@ export class CustomDriver implements FiscalPrinterDriver {
     xReport: true,
     testPrint: true,
     rtStatus: true,
+    voucher: true,
+    nonFiscal: true,
   };
   private printer: CustomFiscalPrinter | null = null;
   private vatTable: number[] | null = null;
@@ -436,14 +443,40 @@ export class CustomDriver implements FiscalPrinterDriver {
     }
   }
 
+  /** Stampa di prova: documento non fiscale con testi fissi (nessun dato del cliente). */
+  async testPrint(ctx: TestPrintContext): Promise<TestPrintResult> {
+    const now = this.now();
+    await this.nonFiscalDocument((width) =>
+      testPrintLines(ctx.locale, now, width),
+    );
+    return { printedAt: now.toISOString() };
+  }
+
+  /** Documento non fiscale con il testo del gestionale, adattato alle colonne e ai caratteri della stampante. */
+  async printNonFiscal(
+    request: NonFiscalRequest,
+    _ctx: ExecContext,
+  ): Promise<NonFiscalResult> {
+    const now = this.now();
+    await this.nonFiscalDocument((width) => {
+      const lines = request.lines.flatMap((line) => wrapAscii(line, width));
+      // Il codice si stampa con le cifre leggibili sotto: se il lettore non lo prende si scrive a mano.
+      return request.barcode
+        ? [...lines, Esc.barcode('EAN13', request.barcode, { hri: true })]
+        : lines;
+    });
+    return { printedAt: now.toISOString() };
+  }
+
   /**
-   * Documento non fiscale con testi fissi (nessun dato del cliente): non tocca i totali fiscali.
+   * Apre, stampa e chiude un documento non fiscale: non tocca i totali fiscali.
    * Un errore dopo l'apertura chiude il documento se possibile; in ogni caso il prossimo comando riparte da `resetPrinter`,
    * che chiude un documento non fiscale rimasto aperto. Nulla di fiscale è mai emesso: gli errori non sono mai «esito ignoto».
    */
-  async testPrint(ctx: TestPrintContext): Promise<TestPrintResult> {
+  private async nonFiscalDocument(
+    content: (width: number) => string[],
+  ): Promise<void> {
     const phase: Phase = { inPayment: false, registered: 0 };
-    const now = this.now();
     let opened = false;
     let printer: CustomFiscalPrinter | null = null;
     try {
@@ -452,11 +485,13 @@ export class CustomDriver implements FiscalPrinterDriver {
         MAX_NORMAL_LINE,
         Math.max(MIN_NORMAL_LINE, printer.descriptionLength || 0),
       );
-      const lines = testPrintLines(ctx.locale, now, width);
-      opened = true;
-      await printer.beginNonFiscal({ printHeader: true });
-      for (const line of lines) await printer.printNormal(line);
-      await printer.endNonFiscal();
+      const lines = content(width);
+      await printer.transaction(async (tx) => {
+        opened = true;
+        await tx.beginNonFiscal({ printHeader: true });
+        for (const line of lines) await tx.printNormal(line);
+        await tx.endNonFiscal();
+      });
     } catch (e) {
       this.needsRecovery = true;
       if (opened && printer) {
@@ -464,7 +499,6 @@ export class CustomDriver implements FiscalPrinterDriver {
       }
       throw mapCustomError(e, phase);
     }
-    return { printedAt: now.toISOString() };
   }
 
   /**
@@ -598,26 +632,28 @@ export class CustomDriver implements FiscalPrinterDriver {
   } {
     if (p.method === 'cash')
       return { amountInCents: p.amountCents, description: 'Contanti' };
-    const id =
-      p.method === 'card'
-        ? this.config.cardPaymentId
-        : this.config.otherPaymentId;
+    const form = {
+      card: {
+        id: this.config.cardPaymentId,
+        name: 'Carta',
+        missing: 'custom.cardNotConfigured',
+      },
+      voucher: {
+        id: this.config.voucherPaymentId,
+        name: 'Buono',
+        missing: 'custom.voucherNotConfigured',
+      },
+      other: {
+        id: this.config.otherPaymentId,
+        name: 'Altro',
+        missing: 'custom.otherNotConfigured',
+      },
+    } as const;
+    const { id, name, missing } = form[p.method];
     if (id === undefined) {
-      throw new DriverError(
-        'VALIDATION',
-        'not_sent',
-        msg(
-          p.method === 'card'
-            ? 'custom.cardNotConfigured'
-            : 'custom.otherNotConfigured',
-        ),
-      );
+      throw new DriverError('VALIDATION', 'not_sent', msg(missing));
     }
-    return {
-      amountInCents: p.amountCents,
-      description: p.method === 'card' ? 'Carta' : 'Altro',
-      paymentId: id,
-    };
+    return { amountInCents: p.amountCents, description: name, paymentId: id };
   }
 
   /**
@@ -671,6 +707,10 @@ export function wrapAscii(text: string, width: number): string[] {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[\u2010-\u2015]/g, '-')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d\u00ab\u00bb]/g, '"')
+    .replace(/\u00d7/g, 'x')
+    .replace(/\u20ac/g, 'EUR')
     .replace(/[^\x20-\x7e]/g, '?')
     .replace(/\s+/g, ' ')
     .trim();
@@ -852,6 +892,10 @@ function parseConfig(raw: unknown): CustomDriverConfig {
     connection: parseConnection(o),
     protocol: parseProtocol(o.protocol),
     cardPaymentId: paymentId(o.cardPaymentId, msg('custom.name.cardPayment')),
+    voucherPaymentId: paymentId(
+      o.voucherPaymentId,
+      msg('custom.name.voucherPayment'),
+    ),
     otherPaymentId: paymentId(
       o.otherPaymentId,
       msg('custom.name.otherPayment'),
@@ -929,6 +973,12 @@ export function createCustomDescriptor(
       {
         key: 'cardPaymentId',
         label: t(locale, 'custom.field.cardPayment'),
+        type: 'number',
+        required: false,
+      },
+      {
+        key: 'voucherPaymentId',
+        label: t(locale, 'custom.field.voucherPayment'),
         type: 'number',
         required: false,
       },

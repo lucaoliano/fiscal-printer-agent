@@ -10,7 +10,8 @@ export type OperationKind =
   | 'void'
   | 'z-report'
   | 'x-report'
-  | 'test-print';
+  | 'test-print'
+  | 'non-fiscal';
 
 /**
  * - `running`: in esecuzione in questo processo;
