@@ -706,4 +706,142 @@ export const MESSAGES = {
     it: 'Nessun valore fiscale.',
     en: 'No fiscal value.',
   },
+
+  // --- import of the RX Configurator export (read-only: nothing is written to the printer) ---
+  'import.field.protocol': { it: 'il protocollo', en: 'the protocol' },
+  'import.field.baudRate': {
+    it: 'la velocità seriale',
+    en: 'the serial speed',
+  },
+  'import.field.host': { it: "l'indirizzo IP", en: 'the IP address' },
+  'import.field.port': { it: 'la porta', en: 'the port' },
+  'import.field.channel': {
+    it: 'il canale di collegamento',
+    en: 'the connection channel',
+  },
+  'import.err.empty': { it: 'Il file è vuoto.', en: 'The file is empty.' },
+  'import.err.tooLarge': {
+    it: 'Il file è troppo grande: il limite è {max} MB. Controlla di aver scelto il file esportato da RX Configurator.',
+    en: 'The file is too large: the limit is {max} MB. Check that you chose the file exported by RX Configurator.',
+  },
+  'import.err.notReadable': {
+    it: 'Non riesco a leggere il file: controlla che esista e che tu possa aprirlo.',
+    en: 'The file cannot be read: check that it exists and that you can open it.',
+  },
+  'import.err.encoding': {
+    it: 'Il file non è in formato UTF-8: esportalo di nuovo da RX Configurator.',
+    en: 'The file is not in UTF-8 format: export it again from RX Configurator.',
+  },
+  'import.err.binary': {
+    it: 'Il file contiene caratteri non validi: non sembra un export di RX Configurator.',
+    en: 'The file contains invalid characters: it does not look like an RX Configurator export.',
+  },
+  'import.err.notXml': {
+    it: 'Il file non è un XML ben formato: esportalo di nuovo da RX Configurator.',
+    en: 'The file is not well-formed XML: export it again from RX Configurator.',
+  },
+  'import.err.unsafe': {
+    it: 'Il file contiene costrutti XML non ammessi (dichiarazioni, commenti, istruzioni o entità): non sembra un export di RX Configurator.',
+    en: 'The file contains XML constructs that are not allowed (declarations, comments, instructions or entities): it does not look like an RX Configurator export.',
+  },
+  'import.err.tooComplex': {
+    it: 'Il file è troppo complesso da leggere: non sembra un export di RX Configurator.',
+    en: 'The file is too complex to read: it does not look like an RX Configurator export.',
+  },
+  'import.err.notExport': {
+    it: "Il file non contiene i dati attesi: scegli l'export delle impostazioni di RX Configurator.",
+    en: 'The file does not contain the expected data: choose the settings export of RX Configurator.',
+  },
+  'import.err.duplicate': {
+    it: 'Il file ripete più volte lo stesso parametro: esportalo di nuovo da RX Configurator.',
+    en: 'The file repeats the same parameter more than once: export it again from RX Configurator.',
+  },
+  'import.err.busy': {
+    it: 'Una scelta del file è già in corso.',
+    en: 'A file selection is already in progress.',
+  },
+  'import.dialogTitle': {
+    it: "Scegli l'export di RX Configurator",
+    en: 'Choose the RX Configurator export',
+  },
+  'import.dialogFilter': { it: 'File XML', en: 'XML files' },
+  'import.warn.version': {
+    it: 'La versione del file non è quella attesa: controlla con attenzione i valori proposti.',
+    en: 'The file version is not the expected one: check the proposed values carefully.',
+  },
+  'import.warn.valueMissing': {
+    it: 'Nel file non trovo {what}: compilalo a mano.',
+    en: 'The file does not contain {what}: fill it in by hand.',
+  },
+  'import.warn.valueInvalid': {
+    it: 'Nel file {what} ha un valore non utilizzabile: compilalo a mano.',
+    en: 'In the file, {what} has a value that cannot be used: fill it in by hand.',
+  },
+  'import.warn.protocolUnsupported': {
+    it: 'Il protocollo indicato nel file non è supportato da questa applicazione: scegli a mano il protocollo, dopo averlo concordato con il tecnico.',
+    en: 'The protocol indicated in the file is not supported by this application: choose the protocol by hand, after agreeing it with the technician.',
+  },
+  'import.warn.channelUnsupported': {
+    it: 'Il canale indicato nel file (Bluetooth) non è supportato: scegli a mano il collegamento.',
+    en: 'The channel indicated in the file (Bluetooth) is not supported: choose the connection by hand.',
+  },
+  'import.warn.dhcp': {
+    it: "Nel file il DHCP è attivo: l'indirizzo IP del file può non valere più. Controlla l'indirizzo attuale sulla stampante.",
+    en: 'In the file DHCP is on: the IP address in the file may no longer be valid. Check the current address on the printer.',
+  },
+  'import.warn.paymentsMissing': {
+    it: 'Nel file non trovo la tabella delle forme di pagamento: i menu «carta» e «altro» restano su «nessuna». Salvando, un indice già salvato viene tolto.',
+    en: 'The file does not contain the payment methods table: the «card» and «other» menus stay on «none». Saving removes an index already saved.',
+  },
+  'import.warn.paymentsColumns': {
+    it: 'La tabella delle forme di pagamento del file ha colonne diverse dalle attese: nessuna forma viene proposta e i menu restano su «nessuna». Salvando, un indice già salvato viene tolto.',
+    en: 'The payment methods table in the file has different columns than expected: no method is proposed and the menus stay on «none». Saving removes an index already saved.',
+  },
+  'import.warn.paymentsRows': {
+    it: 'Le righe della tabella delle forme di pagamento non sono coerenti: nessuna forma viene proposta e i menu restano su «nessuna». Salvando, un indice già salvato viene tolto.',
+    en: 'The payment methods table rows are not consistent: no method is proposed and the menus stay on «none». Saving removes an index already saved.',
+  },
+  'import.warn.paymentsNoCash': {
+    it: 'Nel file i contanti (forma di pagamento 1) non risultano abilitati: i contanti sono il pagamento standard. Controlla con il tecnico.',
+    en: 'In the file cash (payment method 1) does not appear to be enabled: cash is the standard payment. Check with the technician.',
+  },
+  'import.warn.paymentsQuestion': {
+    it: 'Al tuo consulente: come si sceglie il flag «elettronico» e le opzioni «non riscosso» e «credito» di una forma di pagamento, visto che cambiano la registrazione dell’incasso? E come si abbinano le forme di pagamento della stampante a quelle del gestionale?',
+    en: 'Ask your consultant: how should the «electronic» flag and the «not collected» and «credit» options of a payment method be chosen, given that they change how the payment is recorded? And how are the printer’s payment methods matched to those of the web app?',
+  },
+
+  // --- settings window: import (button in the printer section) ---
+  'ui.importChoose': { it: 'Importa configurazioni', en: 'Import settings' },
+  'ui.importReading': { it: 'Lettura del file…', en: 'Reading the file…' },
+  'ui.importCancelled': {
+    it: 'Nessun file scelto.',
+    en: 'No file chosen.',
+  },
+  'ui.importCandidate': {
+    it: '{id} · {description}',
+    en: '{id} · {description}',
+  },
+  'ui.importReviewPayments': {
+    it: 'Controlla le forme di pagamento proposte. «Carta»: {card}. «Altro»: {other}. Conferma le forme giuste per il tuo gestionale prima di salvare.',
+    en: 'Check the proposed payment methods. «Card»: {card}. «Other»: {other}. Confirm the right ones for your web app before saving.',
+  },
+  'ui.importNoProposal': {
+    it: 'nessuna proposta: scegli tu la forma giusta oppure lascia «— nessuna —»',
+    en: 'no proposal: choose the right one yourself or leave «— none —»',
+  },
+  'ui.importSummary': { it: '{filled} {review}', en: '{filled} {review}' },
+  'ui.importNoneOption': { it: '— nessuna —', en: '— none —' },
+  'ui.importFilled': {
+    it: 'Valori del file riportati nel modulo (modificabili): {fields}.',
+    en: 'Values from the file placed in the form (editable): {fields}.',
+  },
+  'ui.importFieldConnection': { it: 'collegamento', en: 'connection' },
+  'ui.importFieldHost': { it: 'indirizzo IP', en: 'IP address' },
+  'ui.importFieldPort': { it: 'porta', en: 'port' },
+  'ui.importFieldBaud': { it: 'velocità', en: 'speed' },
+  'ui.importFieldProtocol': { it: 'protocollo', en: 'protocol' },
+  'ui.importNothingFilled': {
+    it: 'Il file non ha dato valori da riportare nel modulo: compila i campi a mano.',
+    en: 'The file gave no values for the form: fill in the fields by hand.',
+  },
 } as const satisfies Record<string, Entry>;

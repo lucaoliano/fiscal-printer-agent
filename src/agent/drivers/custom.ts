@@ -8,6 +8,7 @@ import {
   type FiscalItem,
   type PrinterLogger,
 } from '@lucaoliano/custom-fiscal-printer';
+import { CUSTOM_DRIVER_ID } from './custom-rx-import';
 import {
   ConfigError,
   DriverError,
@@ -862,7 +863,7 @@ export function createCustomDescriptor(
   factory?: PrinterFactory,
 ): DriverDescriptor<CustomDriverConfig> {
   return {
-    id: 'custom-rt',
+    id: CUSTOM_DRIVER_ID,
     label: 'Custom RT (Q3X-F, Kube II-F, Big Plus)',
     fields: (locale: Locale) => [
       {

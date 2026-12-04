@@ -32,10 +32,10 @@ Build from source: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Configuration
 
-Click the tray icon (or «Impostazioni…» in its menu) to open the settings window. The interface (tray, settings, dialogs) follows the system language: Italian if it is your
+Click the tray icon (or «Impostazioni…» in its menu) to open the settings window. It opens by itself the first time, or
+when something needs attention. The interface (tray, settings, dialogs) follows the system language: Italian if it is your
 preferred language, English otherwise. The local API answers with Italian messages by default and English when the request
-sends `Accept-Language: en` (see [docs/api.md](docs/api.md)). It is opened automatically the
-first time, or when something needs attention.
+sends `Accept-Language: en` (see [docs/api.md](docs/api.md)).
 
 | Setting         | Notes                                                                                                                                                                                                                |
 | :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -49,6 +49,23 @@ first time, or when something needs attention.
 
 Use «Verifica collegamento» to test the printer. Settings are stored in `settings.json` in the data folder (readable only by
 your user).
+
+### Import from RX Configurator (read only)
+
+In the settings window, the «Import settings» button reads the XML settings export of
+RX Configurator and proposes the connection (channel, IP address, port, baud rate), the protocol and the card and other
+payment methods. The file is only read, in the main process: nothing is written to the printer, nothing is saved
+automatically (you review the filled form and press «Save»), and its content is not copied, logged or sent to the window
+(only the proposal is). Files over 2 MB, non-UTF-8 files and files with DOCTYPE, comments or processing instructions are
+refused. Importing starts again from the saved values in the printer fields: unsaved changes in those fields must be entered again. If the file has no usable payment methods, the «card» and «other» menus stay on «— none —», and saving removes an index already saved.
+
+- If the file says CUSTOM DLL, that protocol is proposed as it is. NONE and XON-XOFF are not supported: choose the protocol by hand.
+- The channel «automatic» in the file leaves the choice open: if the file has an IP address, the form starts from Ethernet
+  with the IP and port filled in (you can switch to serial). If DHCP is on in the file, the IP address may no longer be valid.
+- The card and other payment methods are two drop-down lists with the file's usable payment methods (electronic for «card»,
+  non-electronic for «other»). «Card» starts from CARTA DI CREDITO, otherwise from the first electronic method; «other» starts from PAGAMENTO GENERICO
+  when present, otherwise from «— none —». A message asks you to review them. Which flags to choose and how to match them to your web app's payment
+  methods are questions for your own consultant.
 
 ### Environment variables
 

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import type { AgentApi } from './ipc';
 import { IPC, isTrustedSenderUrl, parseSaveRequest } from './ipc';
 
 const valid = {
@@ -82,5 +83,12 @@ describe('isTrustedSenderUrl (mittente degli IPC)', () => {
     expect(IPC.testPrint).toBe('agent:test-print');
     expect(IPC.rtStatus).toBe('agent:rt-status');
     expect(new Set(Object.values(IPC)).size).toBe(Object.values(IPC).length);
+  });
+});
+
+describe('IPC import channel', () => {
+  it('is named as expected and takes no arguments from the window', () => {
+    expect(IPC.importFile).toBe('agent:import-file');
+    expectTypeOf<AgentApi['importFile']>().parameters.toEqualTypeOf<[]>();
   });
 });

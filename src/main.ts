@@ -22,6 +22,7 @@ import {
   isBlockedShortcut,
 } from './app-menu';
 import { createCustomDescriptor } from './agent/drivers/custom';
+import { RxImportSession } from './rx-import';
 import { listSerialPorts } from './agent/ports';
 import { DriverRegistry } from './agent/registry';
 import { AgentRuntime, type RuntimeState } from './agent/runtime';
@@ -69,6 +70,7 @@ let settingsWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
 let logger: AgentLogger | null = null;
+const silentLogger: AgentLogger = { info() {}, warn() {}, error() {} };
 let updater: Updater | null = null;
 
 const dataDir = process.env.FISCAL_AGENT_DATA_DIR ?? app.getPath('userData');
@@ -159,6 +161,30 @@ function registerIpc(rt: AgentRuntime): void {
   ipcMain.handle(
     IPC.rtStatus,
     guard(() => rt.rtStatus()),
+  );
+  // Il file si sceglie e si legge qui: alla finestra arriva solo la proposta, e nessun percorso viaggia sull'IPC.
+  const rxImport = new RxImportSession({
+    locale,
+    logger: logger ?? silentLogger,
+  });
+  ipcMain.handle(
+    IPC.importFile,
+    guard(() =>
+      rxImport.pickAndImport(async () => {
+        const options: Electron.OpenDialogOptions = {
+          title: t(locale, 'import.dialogTitle'),
+          properties: ['openFile'],
+          filters: [
+            { name: t(locale, 'import.dialogFilter'), extensions: ['xml'] },
+          ],
+        };
+        const chosen =
+          settingsWindow && !settingsWindow.isDestroyed()
+            ? await dialog.showOpenDialog(settingsWindow, options)
+            : await dialog.showOpenDialog(options);
+        return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
+      }),
+    ),
   );
 }
 

@@ -1,6 +1,13 @@
 import './index.css';
 import type { RtStatusReport } from './agent/agent';
 import type { ConfigField } from './agent/driver';
+import {
+  CUSTOM_DRIVER_ID,
+  defaultPaymentChoice,
+  type PaymentCandidate,
+  proposalFormValues,
+  type RxImportView,
+} from './agent/drivers/custom-rx-import';
 import { t, type Locale, type MessageKey } from './agent/i18n';
 import type { RuntimeState } from './agent/runtime';
 import type { AgentApi, Result, SerialPortInfo } from './ipc';
@@ -32,12 +39,16 @@ const testPrintResult = $('test-print-result');
 const rtButton = $<HTMLButtonElement>('rt-refresh');
 const rtMessage = $('rt-message');
 const rtLines = $('rt-lines');
+const importButton = $<HTMLButtonElement>('import-choose');
+const importMessage = $('import-message');
+const importNotices = $('import-notices');
 
 /** Sopra questa quota di memoria del giornale si avvisa. */
 const JOURNAL_WARNING_PERCENT = 90;
 
 let testPrinting = false;
 let rtReading = false;
+let importing = false;
 
 let state: RuntimeState;
 /** Lingua dell'interfaccia, decisa dal processo principale (lingua del sistema). */
@@ -60,6 +71,7 @@ interface ElProps {
   type?: string;
   value?: string;
   spellcheck?: boolean;
+  name?: string;
 }
 
 /** Crea un elemento con solo testo: mai HTML. */
@@ -252,6 +264,8 @@ function updateDeviceButtons(): void {
   const usable = state.settings.driverId !== null && !state.driverError;
   testPrintButton.disabled = !usable || testPrinting;
   rtButton.disabled = !usable || rtReading;
+  importButton.disabled =
+    importing || !state.drivers.some((d) => d.id === CUSTOM_DRIVER_ID);
   if (!usable && rtLines.childElementCount === 0)
     say(rtMessage, t(locale, 'ui.rtNeedsPrinter'));
 }
@@ -306,8 +320,158 @@ function renderRtStatus(report: RtStatusReport): void {
     add('', t(locale, 'ui.rtSerial', { serial: report.serialNumber }));
 }
 
+/** Etichette dei campi riportati dal file (solo chiavi senza parametri). */
+const FIELD_LABELS: Readonly<
+  Record<
+    string,
+    | 'ui.importFieldConnection'
+    | 'ui.importFieldHost'
+    | 'ui.importFieldPort'
+    | 'ui.importFieldBaud'
+    | 'ui.importFieldProtocol'
+  >
+> = {
+  connection: 'ui.importFieldConnection',
+  host: 'ui.importFieldHost',
+  port: 'ui.importFieldPort',
+  baudRate: 'ui.importFieldBaud',
+  protocol: 'ui.importFieldProtocol',
+};
+
+/** Il campo del driver con quel nome, se il modulo lo mostra. */
+function fieldInput(key: string): HTMLInputElement | HTMLSelectElement | null {
+  return driverFields.querySelector<HTMLInputElement | HTMLSelectElement>(
+    `[name="${CSS.escape(key)}"]`,
+  );
+}
+
+/**
+ * Riporta nel modulo i valori proposti (modificabili, non salvati): il file non è mai applicato da solo.
+ * Restituisce le etichette dei soli campi visibili e attivi che hanno ricevuto un valore.
+ */
+function fillFormFromProposal(view: RxImportView): string[] {
+  if (driverSelect.value !== CUSTOM_DRIVER_ID) {
+    driverSelect.value = CUSTOM_DRIVER_ID;
+    renderDriverFields();
+  }
+  const values = proposalFormValues(view);
+  // I pagamenti non passano di qui: hanno il loro elenco di scelta.
+  const set: string[] = [];
+  for (const [key, value] of Object.entries(values)) {
+    if (key === 'cardPaymentId') continue;
+    const input = fieldInput(key);
+    if (!input) continue;
+    input.value = value;
+    if (input.value !== value) continue; // un'opzione che il modulo non offre
+    set.push(key);
+  }
+  updateVisibility();
+  return set
+    .filter((key) => {
+      const input = fieldInput(key);
+      return input !== null && !input.disabled;
+    })
+    .map((key) => t(locale, FIELD_LABELS[key]!));
+}
+
+/**
+ * Trasforma il campo numerico di un indice di pagamento in un elenco con la voce «nessuna» in cima e le forme del file.
+ * Parte da `chosen` se c'è, altrimenti da quella preferita per descrizione, altrimenti dalla prima voce solo se `fallbackToFirst`; se il file non
+ * ha forme, resta solo «nessuna». Restituisce la voce scelta per il messaggio di revisione. Non è salvato.
+ */
+function swapPaymentField(
+  key: string,
+  candidates: readonly PaymentCandidate[],
+  chosen: number | undefined,
+  preferred: string,
+  fallbackToFirst: boolean,
+): string {
+  const input = fieldInput(key);
+  const initial =
+    candidates.find((c) => c.id === chosen) ??
+    defaultPaymentChoice(candidates, preferred, fallbackToFirst);
+  const select = el('select', { name: key });
+  select.append(el('option', { value: '' }, t(locale, 'ui.importNoneOption')));
+  for (const c of candidates)
+    select.append(
+      el(
+        'option',
+        { value: String(c.id) },
+        t(locale, 'ui.importCandidate', {
+          id: c.id,
+          description: c.description,
+        }),
+      ),
+    );
+  select.value = initial ? String(initial.id) : '';
+  if (input) {
+    select.required = input.required;
+    select.disabled = input.disabled;
+    input.replaceWith(select);
+  }
+  return initial
+    ? t(locale, 'ui.importCandidate', {
+        id: initial.id,
+        description: initial.description,
+      })
+    : t(locale, 'ui.importNoProposal');
+}
+
+function renderNotices(view: RxImportView): void {
+  importNotices.replaceChildren(
+    ...view.notices.map((n) =>
+      el(
+        'p',
+        {
+          className:
+            n.severity === 'block'
+              ? 'alert bad'
+              : n.severity === 'warn'
+                ? 'alert warn'
+                : 'alert',
+        },
+        n.text,
+      ),
+    ),
+  );
+}
+
+function renderProposal(view: RxImportView): void {
+  // Un nuovo import riparte dai campi salvati: niente menu di un import precedente.
+  renderDriverFields();
+  const filled = fillFormFromProposal(view);
+  renderNotices(view);
+  const card = swapPaymentField(
+    'cardPaymentId',
+    view.paymentCandidates.filter((c) => c.electronic),
+    view.cardPaymentId,
+    'CARTA DI CREDITO',
+    true,
+  );
+  const other = swapPaymentField(
+    'otherPaymentId',
+    view.paymentCandidates.filter((c) => !c.electronic),
+    undefined,
+    'PAGAMENTO GENERICO',
+    false,
+  );
+  updateDeviceButtons();
+  const filledText =
+    filled.length > 0
+      ? t(locale, 'ui.importFilled', { fields: filled.join(', ') })
+      : t(locale, 'ui.importNothingFilled');
+  const review = t(locale, 'ui.importReviewPayments', { card, other });
+  say(
+    importMessage,
+    t(locale, 'ui.importSummary', { filled: filledText, review }),
+    'warn',
+  );
+}
+
 function applyResult(result: Result<RuntimeState>, okText: string): void {
   if (result.ok) {
+    importNotices.replaceChildren();
+    say(importMessage, '');
     render(result.value);
     say(message, okText, 'ok');
   } else {
@@ -372,6 +536,25 @@ rtButton.addEventListener('click', async () => {
     say(rtMessage, t(locale, 'main.operationFailed'), 'bad');
   } finally {
     rtReading = false;
+    updateDeviceButtons();
+  }
+});
+
+importButton.addEventListener('click', async () => {
+  importing = true;
+  importNotices.replaceChildren();
+  updateDeviceButtons();
+  say(importMessage, t(locale, 'ui.importReading'));
+  try {
+    const result = await window.agent.importFile();
+    if (!result.ok) say(importMessage, result.message, 'bad');
+    else if (result.value === null)
+      say(importMessage, t(locale, 'ui.importCancelled'));
+    else renderProposal(result.value);
+  } catch {
+    say(importMessage, t(locale, 'main.operationFailed'), 'bad');
+  } finally {
+    importing = false;
     updateDeviceButtons();
   }
 });

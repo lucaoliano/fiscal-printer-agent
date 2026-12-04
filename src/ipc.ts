@@ -1,5 +1,6 @@
 import { t, type Locale } from './agent/i18n';
 import type { RtStatusReport } from './agent/agent';
+import type { RxImportView } from './agent/drivers/custom-rx-import';
 import type { ConnectionCheck, RuntimeState, UiResult } from './agent/runtime';
 
 /** Canali IPC tra la finestra impostazioni e il processo principale. */
@@ -11,6 +12,7 @@ export const IPC = {
   listPorts: 'agent:list-ports',
   testPrint: 'agent:test-print',
   rtStatus: 'agent:rt-status',
+  importFile: 'agent:import-file',
 } as const;
 
 export interface SaveRequest {
@@ -38,6 +40,11 @@ export interface AgentApi {
   /** La chiave di idempotenza la genera il processo principale a ogni chiamata. */
   testPrint(): Promise<UiResult<null>>;
   rtStatus(): Promise<UiResult<RtStatusReport>>;
+  /**
+   * Opens the file dialog in the main process, reads and parses the RX Configurator export there, and returns only the
+   * proposal (`null` = no file chosen). No input from the window: the path is chosen in the dialog, never sent.
+   */
+  importFile(): Promise<UiResult<RxImportView | null>>;
 }
 
 /** Convalida ciò che arriva dalla finestra: il processo principale non si fida del renderer. */

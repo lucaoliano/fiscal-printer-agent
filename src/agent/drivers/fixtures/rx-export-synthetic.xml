@@ -1,0 +1,344 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root applicability="00000000" version="4" fwRelease="00.00.00" fwReleaseDate="01/01/26" printerModelName="Modello Prova" printerCountryCode="IT" codepage="1252" rxConfiguratorBuild="0.0.0.0">
+  <parameter>
+    <applicability></applicability>
+    <id>1</id>
+    <familyCode>012</familyCode>
+    <familyDescr>(012) ABIL. ALL. MEZZANOTTE</familyDescr>
+    <description>ABILITAZIONE</description>
+    <type>11</type>
+    <bound>0~NO|1~SI|</bound>
+    <flags>0</flags>
+    <defaultValue>0</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>203</id>
+    <familyCode>016</familyCode>
+    <familyDescr>(016) ALIQUOTE IVA</familyDescr>
+    <description>PERCENTUALE 1</description>
+    <type>8</type>
+    <bound>2|0|9999|0</bound>
+    <flags>0</flags>
+    <defaultValue>22,00</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>204</id>
+    <familyCode>016</familyCode>
+    <familyDescr>(016) ALIQUOTE IVA</familyDescr>
+    <description>PERCENTUALE 2</description>
+    <type>8</type>
+    <bound>2|0|9999|0</bound>
+    <flags>0</flags>
+    <defaultValue>10,00</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>205</id>
+    <familyCode>016</familyCode>
+    <familyDescr>(016) ALIQUOTE IVA</familyDescr>
+    <description>PERCENTUALE 3</description>
+    <type>8</type>
+    <bound>2|0|9999|0</bound>
+    <flags>0</flags>
+    <defaultValue>5,00</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>206</id>
+    <familyCode>016</familyCode>
+    <familyDescr>(016) ALIQUOTE IVA</familyDescr>
+    <description>PERCENTUALE 4</description>
+    <type>8</type>
+    <bound>2|0|9999|0</bound>
+    <flags>0</flags>
+    <defaultValue>4,00</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>207</id>
+    <familyCode>016</familyCode>
+    <familyDescr>(016) ALIQUOTE IVA</familyDescr>
+    <description>PERCENTUALE 5</description>
+    <type>8</type>
+    <bound>2|0|9999|0</bound>
+    <flags>0</flags>
+    <defaultValue>0,00</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>64</id>
+    <familyCode>911</familyCode>
+    <familyDescr>(911) Ethernet</familyDescr>
+    <description>ABILITA DHCP</description>
+    <type>11</type>
+    <bound>0~DISABILITATO|1~ABILITATO|</bound>
+    <flags>0</flags>
+    <defaultValue>0</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>65</id>
+    <familyCode>911</familyCode>
+    <familyDescr>(911) Ethernet</familyDescr>
+    <description>INDIRIZZO IP</description>
+    <type>9</type>
+    <bound>0|0</bound>
+    <flags>0</flags>
+    <defaultValue>192.168.1.50</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>66</id>
+    <familyCode>911</familyCode>
+    <familyDescr>(911) Ethernet</familyDescr>
+    <description>MASCHERA SUBNET</description>
+    <type>9</type>
+    <bound>0|0</bound>
+    <flags>0</flags>
+    <defaultValue>255.255.255.0</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>67</id>
+    <familyCode>911</familyCode>
+    <familyDescr>(911) Ethernet</familyDescr>
+    <description>PORTA PROTOCOLLO</description>
+    <type>1</type>
+    <bound>0|65535|0</bound>
+    <flags>0</flags>
+    <defaultValue>9100</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>121</id>
+    <familyCode>910</familyCode>
+    <familyDescr>(910) PARAMETRI COMUNICAZ.</familyDescr>
+    <description>PROTOCOLLO</description>
+    <type>11</type>
+    <bound>0~NONE|4~CUSTOM|5~CUSTOM DLL|6~CUSTOM XON-XOFF|</bound>
+    <flags>0</flags>
+    <defaultValue>4</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>122</id>
+    <familyCode>910</familyCode>
+    <familyDescr>(910) PARAMETRI COMUNICAZ.</familyDescr>
+    <description>BAUDRATE</description>
+    <type>11</type>
+    <bound>96~9600|192~19200|384~38400|576~57600|1152~115200|</bound>
+    <flags>0</flags>
+    <defaultValue>192</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>65</id>
+    <familyCode>917</familyCode>
+    <familyDescr>(917) CUSTOM PAY</familyDescr>
+    <description>INDIRIZZO IP</description>
+    <type>9</type>
+    <bound>0|0</bound>
+    <flags>0</flags>
+    <defaultValue>192.0.2.10</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>83</id>
+    <familyCode>917</familyCode>
+    <familyDescr>(917) CUSTOM PAY</familyDescr>
+    <description>INDIRIZZO IP</description>
+    <type>9</type>
+    <bound>0|0</bound>
+    <flags>0</flags>
+    <defaultValue>192.0.2.11</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>217</id>
+    <familyCode>910</familyCode>
+    <familyDescr>(910) PARAMETRI COMUNICAZ.</familyDescr>
+    <description>CANALE PC</description>
+    <type>11</type>
+    <bound>0~AUTOMATICO|2~RS232|4~Bluetooth|5~Ethernet|6~USB|</bound>
+    <flags>0</flags>
+    <defaultValue>5</defaultValue>
+  </parameter>
+  <parameter>
+    <applicability></applicability>
+    <id>330</id>
+    <familyCode>910</familyCode>
+    <familyDescr>(910) PARAMETRI COMUNICAZ.</familyDescr>
+    <description>LIMITA PROT. CUSTOM</description>
+    <type>11</type>
+    <bound>0~NO|1~SI|</bound>
+    <flags>0</flags>
+    <defaultValue>1</defaultValue>
+  </parameter>
+  <table>
+    <id>1</id>
+    <description>#TASTO</description>
+    <familyCode>014</familyCode>
+    <familyDescr>(014) DISPOSIZIONE TASTI</familyDescr>
+    <minrownum>2</minrownum>
+    <maxrownum>2</maxrownum>
+    <flags>0</flags>
+    <fwIndex>1</fwIndex>
+    <columns>
+      <parameter>
+        <applicability></applicability>
+        <id>1</id>
+        <description>ID</description>
+        <type>1</type>
+        <bound>1|2|0</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+    </columns>
+    <rows>
+      <row>1</row>
+      <row>2</row>
+    </rows>
+  </table>
+  <table>
+    <id>16</id>
+    <description>#MOD.PAGAM.</description>
+    <familyCode>520</familyCode>
+    <familyDescr>(520) MODAL.PAGAMENTO</familyDescr>
+    <minrownum>14</minrownum>
+    <maxrownum>14</maxrownum>
+    <flags>0</flags>
+    <fwIndex>15</fwIndex>
+    <columns>
+      <parameter>
+        <applicability></applicability>
+        <id>1</id>
+        <description>ID</description>
+        <type>1</type>
+        <bound>1|14|0</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+      <parameter>
+        <applicability></applicability>
+        <id>2</id>
+        <description>ABILITA</description>
+        <type>11</type>
+        <bound>0~DISABILITATO|1~ABILITATO|</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+      <parameter>
+        <applicability></applicability>
+        <id>3</id>
+        <description>DESCR</description>
+        <type>3</type>
+        <bound>0|44</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+      <parameter>
+        <applicability></applicability>
+        <id>4</id>
+        <description>NON RISCOSSO</description>
+        <type>11</type>
+        <bound>0~NO|1~SI|</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+      <parameter>
+        <applicability></applicability>
+        <id>5</id>
+        <description>CREDITO</description>
+        <type>11</type>
+        <bound>0~NO|1~SI|</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+      <parameter>
+        <applicability></applicability>
+        <id>6</id>
+        <description>PAGAMENTO ELETTRONICO</description>
+        <type>11</type>
+        <bound>0~NO|1~SI|</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+      <parameter>
+        <applicability></applicability>
+        <id>7</id>
+        <description>APERTURA CASSETTO</description>
+        <type>11</type>
+        <bound>0~NO|1~SI|</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+      <parameter>
+        <applicability></applicability>
+        <id>8</id>
+        <description>OBBLIGO DI SUBTOTALE</description>
+        <type>11</type>
+        <bound>0~NO|1~SI|</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+      <parameter>
+        <applicability></applicability>
+        <id>9</id>
+        <description>OPERATORE ABILITATO</description>
+        <type>11</type>
+        <bound>0~NO|1~SI|</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+      <parameter>
+        <applicability></applicability>
+        <id>10</id>
+        <description>MAX IMPORTO</description>
+        <type>4</type>
+        <bound>0|99999999</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+      <parameter>
+        <applicability></applicability>
+        <id>11</id>
+        <description>IMPORTO</description>
+        <type>4</type>
+        <bound>0|99999999</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+      <parameter>
+        <applicability></applicability>
+        <id>12</id>
+        <description>COMMISSIONE MODPAG</description>
+        <type>4</type>
+        <bound>0|99999999</bound>
+        <defaultValue></defaultValue>
+        <flags></flags>
+      </parameter>
+    </columns>
+    <rows>
+      <row>1|1|CONTANTI|0|0|0|0|0|0|0,00|0,00|0,00</row>
+      <row>2|1|ASSEGNO|0|0|0|0|0|0|0,00|0,00|0,00</row>
+      <row>3|1|CARTA DI CREDITO|0|0|1|0|0|0|0,00|0,00|0,00</row>
+      <row>4|1|BUONO PASTO|1|0|0|0|0|0|0,00|0,00|0,00</row>
+      <row>5|1|CREDITO|0|1|0|0|0|0|0,00|0,00|0,00</row>
+      <row>6|0||0|0|0|0|0|0|0,00|0,00|0,00</row>
+      <row>7|0||0|0|0|0|0|0|0,00|0,00|0,00</row>
+      <row>8|1|BANCOMAT|0|0|1|0|0|0|0,00|0,00|0,00</row>
+      <row>9|1|PAGAMENTO|0|0|1|0|0|0|0,00|0,00|0,00</row>
+      <row>10|1|PAGAMENTO|0|0|0|0|0|0|0,00|0,00|0,00</row>
+      <row>11|0||0|0|0|0|0|0|0,00|0,00|0,00</row>
+      <row>12|0||0|0|0|0|0|0|0,00|0,00|0,00</row>
+      <row>13|0||0|0|0|0|0|0|0,00|0,00|0,00</row>
+      <row>14|0||0|0|0|0|0|0|0,00|0,00|0,00</row>
+    </rows>
+  </table>
+  <imageData>
+    <imageDataBPP>1</imageDataBPP>
+    <imageDataMaxNumber>25</imageDataMaxNumber>
+  </imageData>
+</root>

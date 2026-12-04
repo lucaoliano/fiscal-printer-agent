@@ -10,6 +10,7 @@ const api: AgentApi = {
   listPorts: () => ipcRenderer.invoke(IPC.listPorts),
   testPrint: () => ipcRenderer.invoke(IPC.testPrint),
   rtStatus: () => ipcRenderer.invoke(IPC.rtStatus),
+  importFile: () => ipcRenderer.invoke(IPC.importFile),
 };
 
 contextBridge.exposeInMainWorld('agent', api);

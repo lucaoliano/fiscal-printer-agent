@@ -31,10 +31,10 @@ Per compilare dai sorgenti vedi [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Configurazione
 
-Clicca l'icona nella tray (o «Impostazioni…» nel suo menu) per aprire la finestra delle impostazioni. L'interfaccia (tray, impostazioni, finestre di dialogo) segue la lingua del
+Clicca l'icona nella tray (o «Impostazioni…» nel suo menu) per aprire la finestra delle impostazioni. Si apre da sola al primo
+avvio o quando qualcosa richiede attenzione. L'interfaccia (tray, impostazioni, finestre di dialogo) segue la lingua del
 sistema: italiano se è la lingua preferita, inglese altrimenti. L'API locale risponde con messaggi in italiano per
-impostazione predefinita, in inglese se la richiesta invia `Accept-Language: en` (vedi [docs/api.md](docs/api.md)). Si apre da sola al primo
-avvio o quando qualcosa richiede attenzione.
+impostazione predefinita, in inglese se la richiesta invia `Accept-Language: en` (vedi [docs/api.md](docs/api.md)).
 
 | Impostazione          | Note                                                                                                                                                                                                                                                |
 | :-------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -48,6 +48,23 @@ avvio o quando qualcosa richiede attenzione.
 
 «Verifica collegamento» prova la stampante. Le impostazioni stanno in `settings.json` nella cartella dei dati (leggibile solo
 dal tuo utente).
+
+### Importazione da RX Configurator (sola lettura)
+
+Nella finestra impostazioni, il pulsante «Importa configurazioni» legge l'export XML delle impostazioni di RX Configurator e
+propone il collegamento (canale, indirizzo IP, porta, velocità seriale), il protocollo e le forme di pagamento «carta» e
+«altro». Il file viene solo letto, nel processo principale: nulla viene scritto sulla stampante e nulla viene salvato in
+automatico (controlla il modulo compilato e premi «Salva»). Il suo contenuto non viene copiato, scritto nei log né inviato
+alla finestra: arriva solo la proposta. Sono rifiutati i file oltre 2 MB, quelli non in UTF-8 e quelli con DOCTYPE, commenti o
+istruzioni di elaborazione. L'import riparte dai valori salvati nei campi della stampante: le modifiche non ancora salvate in quei campi vanno rifatte. Se il file non ha forme di pagamento utilizzabili, i menu «carta» e «altro» restano su «— nessuna —» e salvando si toglie l'indice già salvato.
+
+- Se il file indica CUSTOM DLL, il protocollo è proposto così com'è. NONE e XON-XOFF non sono supportati: scegli il protocollo a mano.
+- Il canale «automatico» nel file lascia la scelta aperta: se il file ha un indirizzo IP, il modulo parte da Ethernet con IP e
+  porta compilati (puoi passare a seriale). Se nel file il DHCP è attivo, l'indirizzo IP può non valere più.
+- Le forme di pagamento «carta» e «altro» sono due menu a tendina con le forme utilizzabili del file (elettroniche per
+  «carta», non elettroniche per «altro»). «carta» parte da CARTA DI CREDITO, altrimenti dalla prima forma elettronica; «altro» parte da
+  PAGAMENTO GENERICO se presente, altrimenti da «— nessuna —». Un messaggio ti chiede di rivederle. Quali flag scegliere e come abbinarle alle forme di pagamento del
+  gestionale sono domande per il tuo consulente.
 
 ### Variabili d'ambiente
 
